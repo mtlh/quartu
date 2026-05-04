@@ -1,0 +1,12 @@
+[build]
+target = "index.html"
+
+[watch]
+ignore = ["target"]
+
+[serve]
+port = 8080
+open = false
+proxy = [
+  { path = "/api/", backend = "http://127.0.0.1:3000" }
+]
