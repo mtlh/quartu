@@ -1,5 +1,0 @@
-{
-  "buildCommand": "/bin/bash build.sh",
-  "outputDirectory": "dist",
-  "cleanUrls": true
-}

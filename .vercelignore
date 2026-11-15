@@ -1,5 +1,0 @@
-/target
-/dist
-
-.vercel
-.env*.local

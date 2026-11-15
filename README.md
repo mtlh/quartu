@@ -1,40 +1,111 @@
-<picture>
-    <source srcset="https://raw.githubusercontent.com/leptos-rs/leptos/main/docs/logos/Leptos_logo_Solid_White.svg" media="(prefers-color-scheme: dark)">
-    <img src="https://raw.githubusercontent.com/leptos-rs/leptos/main/docs/logos/Leptos_logo_RGB.svg" alt="Leptos Logo">
-</picture>
+# Quartu
 
-# Deploy Leptos CSR Apps to Vercel
+A minimal [SvelteKit](https://svelte.dev/docs/kit) starter that runs on
+[Cloudflare Pages](https://developers.cloudflare.com/pages/), with automatic deployments from Git.
 
-### Step 1: Set Up Vercel
+## Stack
 
-In the Vercel Web UI...
-1. Create a new project
-2. Ensure
-- Build command is left empty with Override on
-- Output directory is changed to dist (which is the default output directory for Trunk builds)
+- SvelteKit 3 + Svelte 5, TypeScript, SSR
+- `@sveltejs/adapter-cloudflare` (Pages target)
+- Wrangler for local previews and manual deploys
+- Prettier + ESLint
 
-<img src="https://private-user-images.githubusercontent.com/25432120/243539590-aa0322d4-1547-4344-afb0-e38c6d3ac449.png?jwt=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbSIsImtleSI6ImtleTEiLCJleHAiOjE3MDI0Mjk3NDksIm5iZiI6MTcwMjQyOTQ0OSwicGF0aCI6Ii8yNTQzMjEyMC8yNDM1Mzk1OTAtYWEwMzIyZDQtMTU0Ny00MzQ0LWFmYjAtZTM4YzZkM2FjNDQ5LnBuZz9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPUFLSUFJV05KWUFYNENTVkVINTNBJTJGMjAyMzEyMTMlMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjMxMjEzVDAxMDQwOVomWC1BbXotRXhwaXJlcz0zMDAmWC1BbXotU2lnbmF0dXJlPTEwMmQ5MWQ3YWM4NTE0ZDg2MWZjNmFhZDM0ODA4ZjgyNjAxZDc3YzQ2Y2QyNzZhMzlmOGExMmYxYTg0MzIxZTAmWC1BbXotU2lnbmVkSGVhZGVycz1ob3N0JmFjdG9yX2lkPTAma2V5X2lkPTAmcmVwb19pZD0wIn0.PAOig90xs8swtQRaozeIAlNYdqd3FUsQasHcvgyWaSs" />
+## What's included
 
+- `/` — starter page with a client-side counter and a server-loaded API message
+- `/api/hello` — example server endpoint returning JSON
+- Cloudflare Pages build configuration in `wrangler.jsonc`
 
-### Step 2: Add Vercel Credentials for GitHub Actions
+## Local development
 
-Both of these actions will need your Vercel credentials setup in GitHub secrets
+Requires Node.js 22.12 or newer (see `.nvmrc`).
 
-1. Retrieve your [Vercel Access Token](https://vercel.com/guides/how-do-i-use-a-vercel-api-access-token) by going to "Account Settings" > "Tokens" and creating a new token - save the token to use in sub-step 5, below.
+```sh
+npm install
+npm run dev
+```
 
-2. Install the [Vercel CLI](https://vercel.com/cli) using the `npm i -g vercel` command, then run `vercel login` to login to your acccount.
+The dev server runs on <http://localhost:5173>.
 
-3. Inside your folder, run `vercel link` to create a new Vercel project; in the CLI, you will be asked to 'Link to an existing project?' - answer yes, then enter the name you created in step 1. A new `.vercel` folder will be created for you.
+## Build and preview
 
-4. Inside the generated `.vercel` folder, open the the `project.json` file and save the "projectId" and "orgId" for the next step.
+```sh
+npm run build
+npm run preview
+```
 
-5. Inside GitHub, go the repo's "Settings" > "Secrets and Variables" > "Actions" and add the following as [Repository secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets):
-- save your Vercel Access Token (from sub-step 1) as the `VERCEL_TOKEN` secret
-- from the `.vercel/project.json` add "projectID" as `VERCEL_PROJECT_ID`
-- from the `.vercel/project.json` add "orgId" as `VERCEL_ORG_ID`
+`npm run preview` serves the built app with `wrangler pages dev`, so it runs in the same
+Workers runtime as Cloudflare Pages.
 
-<i>Instructions from https://vercel.com/guides/how-can-i-use-github-actions-with-vercel</i>
+## Checks
 
-### Step 3: Add Github Action Scripts
+```sh
+npm run check   # type checking
+npm run lint    # prettier + eslint
+npm run format  # format files
+```
 
-Finally, you're ready to simply copy and paste the two files in `.github/workflows/` into your own gh workflows folder - then, on your next commit or PR you can just sit back and watch the magic happen!
+## Deploying to Cloudflare Pages
+
+Deployment is handled by Cloudflare's Git integration, so every push deploys automatically.
+
+1. Push this repository to GitHub.
+2. In the Cloudflare dashboard, go to **Workers & Pages → Create → Pages → Connect to Git**
+   and select the repository.
+3. Use these build settings:
+
+   | Setting                | Value                    |
+   | ---------------------- | ------------------------ |
+   | Framework preset       | SvelteKit                |
+   | Build command          | `npm run build`          |
+   | Build output directory | `.svelte-kit/cloudflare` |
+   | Root directory         | `/`                      |
+   | `NODE_VERSION`         | `24`                     |
+
+   `NODE_VERSION` is only needed if the build image's default Node version is older than 22.12.
+
+4. Save and deploy. Cloudflare installs dependencies and runs the build on every push.
+
+Once connected:
+
+- Pushes to the production branch (`main`) deploy to the production URL.
+- Pushes to any other branch, and pull requests, create preview deployments with their own URLs.
+
+No repository secrets or workflow files are required.
+
+### Manual deploy
+
+To deploy from your machine instead, log in once with `npx wrangler login`, then run:
+
+```sh
+npm run deploy
+```
+
+This builds the app and uploads it to the Pages project named `quartu`. Change the project name in
+the `deploy` script and in `wrangler.jsonc` if your Pages project uses a different name.
+
+## Project structure
+
+```text
+src/
+  app.css                   global styles
+  lib/                      shared code and assets
+  routes/
+    +layout.svelte          root layout
+    +page.svelte            home page
+    +page.server.ts         server-side data loading
+    api/hello/+server.ts    example API endpoint
+static/                     static assets served as-is
+vite.config.ts              Vite + SvelteKit + Cloudflare adapter
+wrangler.jsonc              Cloudflare Pages configuration
+```
+
+## Adding features
+
+Use the Svelte CLI to add common tooling:
+
+```sh
+npx sv add
+```
+
+For example, `npx sv add tailwindcss` or `npx sv add vitest`.
