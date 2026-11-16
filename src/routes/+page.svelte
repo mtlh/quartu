@@ -8,14 +8,14 @@
 
 <svelte:head>
 	<title>Quartu</title>
-	<meta name="description" content="A SvelteKit starter deployed on Cloudflare Pages" />
+	<meta name="description" content="A SvelteKit starter deployed on Cloudflare Workers" />
 </svelte:head>
 
 <main>
 	<img class="logo" src={logo} alt="Svelte logo" width="96" height="115" />
 
 	<h1>Welcome to SvelteKit</h1>
-	<p class="subtitle">On Cloudflare Pages</p>
+	<p class="subtitle">On Cloudflare Workers</p>
 
 	<button onclick={() => (count += 5)}>Click me: {count}</button>
 
