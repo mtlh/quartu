@@ -10,7 +10,9 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter()
+			adapter: adapter(),
+			// Inline all page CSS so the first paint isn't blocked by stylesheet requests.
+			inlineStyleThreshold: Infinity
 		})
 	]
 });
