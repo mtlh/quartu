@@ -32,6 +32,10 @@
 	}
 }
 
+#app {
+	display: contents;
+}
+
 *,
 *::before,
 *::after {
