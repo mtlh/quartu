@@ -9,9 +9,9 @@ deployments are not supported.
 
 Please do not open a public issue for a security vulnerability.
 
-Preferred: use GitHub's private vulnerability reporting from the repository's **Security** tab
-(**Report a vulnerability**). If that option is not available, email
-[matthewtlharvey@gmail.com](mailto:matthewtlharvey@gmail.com) with the subject `quartu security`.
+Email [matthewtlharvey@gmail.com](mailto:matthewtlharvey@gmail.com) with the subject
+`quartu security`. If GitHub private vulnerability reporting becomes available for this repository,
+you can also use the **Security** tab (**Report a vulnerability**).
 
 Include:
 
@@ -21,7 +21,7 @@ Include:
 - any suggested fix
 
 Do not include live secrets, tokens, or personal data. We aim to acknowledge reports within 7 days
-and will coordinate disclosure and credit with you.
+and to fix and disclose accepted issues within 90 days, coordinating disclosure and credit with you.
 
 ## Scope
 
