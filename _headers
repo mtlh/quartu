@@ -1,3 +1,5 @@
+# Keep these values in sync with src/hooks.server.ts. HSTS is sent unconditionally
+# here because browsers ignore it over plain HTTP.
 /*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
