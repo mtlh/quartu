@@ -45,6 +45,11 @@ npm run lint    # prettier + eslint
 npm run format  # format files
 ```
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy and the security controls
+in place.
+
 ## Deploying to Cloudflare Workers
 
 Deployment is handled by Cloudflare's Git integration (Workers Builds), so every push deploys automatically.
