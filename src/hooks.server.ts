@@ -1,13 +1,7 @@
 import { cloudflareEnv } from '#lib/server/platform';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { redirect } from '@sveltejs/kit';
-import {
-	OWNER_COOKIE,
-	SESSION_COOKIE,
-	githubConfig,
-	isOwnerAuthed,
-	ownerToken
-} from '#lib/server/auth';
+import { SESSION_COOKIE, githubConfig } from '#lib/server/auth';
 import { getDb } from '#lib/server/platform';
 import { verifySession } from '#lib/server/sessions';
 
@@ -27,23 +21,22 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const isApi = path.startsWith('/api/');
 	const github = githubConfig(env);
 
-	// Fail closed: a DB-bound deployment with no way to sign in must not
+	// Fail closed: a DB-bound deployment with no sign-in configured must not
 	// serve the control plane open. Local dev opts in via QUARTU_ALLOW_OPEN=1.
-	if (!isApi && env.DB && !ownerToken(env) && !github && env.QUARTU_ALLOW_OPEN !== '1') {
+	const allowOpen = env.QUARTU_ALLOW_OPEN === '1';
+	if (!isApi && env.DB && !github && !allowOpen) {
 		return new Response(
-			'Quartu is not configured: set QUARTU_OWNER_TOKEN or GitHub OAuth env vars (or QUARTU_ALLOW_OPEN=1 for local demo).',
+			'Quartu is not configured: set the GitHub OAuth env vars (or QUARTU_ALLOW_OPEN=1 for local demo).',
 			{ status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }
 		);
 	}
 
-	const authed =
-		isOwnerAuthed(event.cookies.get(OWNER_COOKIE), env) ||
-		(await verifySession(getDb(), event.cookies.get(SESSION_COOKIE)));
+	const authed = allowOpen || (await verifySession(getDb(), event.cookies.get(SESSION_COOKIE)));
 	event.locals.ownerAuthed = authed;
 
 	const isPublic =
 		path === '/login' || path.startsWith('/auth/') || isApi || path.startsWith('/_app/');
-	if (ownerToken(env) && !authed && !isPublic) {
+	if (!authed && !isPublic) {
 		redirect(303, `/login?next=${encodeURIComponent(path)}`);
 	}
 

@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
 
-/** Cookies / env key for the single owner session. */
-export const OWNER_COOKIE = 'quartu_owner';
 /** Opaque session cookie (raw ID in cookie, SHA-256 hash in DB). */
 export const SESSION_COOKIE = 'quartu_session';
 export const OAUTH_STATE_COOKIE = 'quartu_oauth_state';
@@ -38,21 +36,6 @@ export function safeNext(next: string | null | undefined): string {
 	if (!next || next === '/') return '/';
 	const second = next[1];
 	return next.startsWith('/') && second !== '/' && second !== '\\' ? next : '/';
-}
-
-export function ownerToken(env: { QUARTU_OWNER_TOKEN?: string } | undefined): string | null {
-	const t = env?.QUARTU_OWNER_TOKEN?.trim();
-	return t ? t : null;
-}
-
-export function isOwnerAuthed(
-	cookieValue: string | undefined,
-	env: { QUARTU_OWNER_TOKEN?: string } | undefined
-): boolean {
-	const expected = ownerToken(env);
-	if (!expected) return true; // dev/demo mode: no token configured → open, banner shown
-	if (!cookieValue) return false;
-	return safeEqual(hashToken(cookieValue), hashToken(expected));
 }
 
 export function hashToken(token: string): string {

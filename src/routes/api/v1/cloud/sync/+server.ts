@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { bearerToken, ownerToken, safeEqual } from '#lib/server/auth';
-import { cloudflareEnv, getDb } from '#lib/server/platform';
+import { bearerToken } from '#lib/server/auth';
+import { getDb } from '#lib/server/platform';
 import { syncCloudJobs, verifyToken, type SyncJobInput } from '#lib/server/db';
 
 interface Body {
@@ -14,9 +14,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	const db = getDb();
 	if (!db) return json({ error: 'database not configured' }, { status: 503 });
 
-	const owner = ownerToken(cloudflareEnv());
-	const isOwner = owner !== null && safeEqual(token, owner);
-	if (!isOwner && !(await verifyToken(db, token))) {
+	if (!(await verifyToken(db, token))) {
 		return json({ error: 'invalid token' }, { status: 401 });
 	}
 

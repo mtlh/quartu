@@ -39,12 +39,14 @@ Already done for the hosted instance (database_id in `wrangler.jsonc`). To recre
 ```sh
 npx wrangler d1 create quartu   # put the returned database_id in wrangler.jsonc
 npx wrangler d1 migrations apply quartu --remote
-npx wrangler secret put QUARTU_OWNER_TOKEN   # owner login for the web UI
+# GitHub OAuth secrets (web login): QUARTU_GITHUB_CLIENT_ID / QUARTU_GITHUB_CLIENT_SECRET
+# / QUARTU_ALLOWED_GITHUB_USERS — see .dev.vars.example for setup
 ```
 
 Local dev D1: `npx wrangler d1 migrations apply quartu --local` (state in `.wrangler/`).
-If no owner token is configured the site is open (dev/demo mode) and says so in a banner.
-Machine tokens are created in **Settings** and shown once — copy them into the CLI setup below.
+Web sign-in is GitHub OAuth (allow-listed usernames) with hashed, revocable sessions;
+copy `.dev.vars.example` to `.dev.vars` for local values (`QUARTU_ALLOW_OPEN=1` enables
+no-login local demo). Machine tokens are created in **Settings** and shown once — copy them into the CLI setup below.
 
 ## CLI
 
@@ -76,7 +78,7 @@ Git integration / Workers Builds). Cron Worker (HTTP job executor, separate depl
 npx wrangler deploy -c workers/cron/wrangler.jsonc
 ```
 
-Remember to apply D1 migrations and set the `QUARTU_OWNER_TOKEN` secret on the web
+Remember to apply D1 migrations and set the GitHub OAuth secrets on the web
 Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
 `NPM_TOKEN` repo secret and push a `cli-v<version>` tag (`.github/workflows/release-cli.yml`).
 

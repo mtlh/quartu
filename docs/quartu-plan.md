@@ -102,9 +102,10 @@ adapter-cloudflare build. Replace the counter home page and `/api/hello`.
   next-5-runs preview, run history with output.
 - Cron parsing/next-run: evaluate `croner` (small, TS-native, timezone-aware)
   in Phase 1; decision recorded here before use.
-- **Auth (single-user):** owner login seeded from env (`QUARTU_OWNER_TOKEN`
-  hashed cookie session) — no signup, no password-reset flows in v1.
+- **Auth (single-user):** GitHub OAuth (allow-listed usernames) with opaque,
+  SHA-256-hashed, revocable D1 sessions — no passwords stored, no signup in v1.
   Machine tokens are separate, hashed at rest, revocable per machine.
+  (An env owner-token login existed briefly and was removed.)
 
 ## 5. CLI specification (v1)
 

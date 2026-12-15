@@ -14,19 +14,17 @@
 	remote execution.
 </p>
 
-{#if !data.ownerConfigured}
+{#if !data.githubConfigured}
 	<p class="banner">
-		<strong>No owner token configured.</strong> The site is open. Set the
-		<span class="mono">QUARTU_OWNER_TOKEN</span> secret (<span class="mono">
-			wrangler secret put QUARTU_OWNER_TOKEN
-		</span>) to require login.
+		<strong>GitHub OAuth not configured.</strong> Sign-in is unavailable (local demo mode via
+		<span class="mono">QUARTU_ALLOW_OPEN</span> may be active). Set the
+		<span class="mono">QUARTU_GITHUB_*</span> secrets — see
+		<span class="mono">.dev.vars.example</span>.
 	</p>
 {/if}
 {#if data.mode === 'demo'}
 	<p class="banner">
-		<strong>Demo / no database.</strong> Token creation needs D1: create it, replace the placeholder
-		<span class="mono">database_id</span>
-		in <span class="mono">wrangler.jsonc</span>, run
+		<strong>Demo / no database.</strong> Token creation needs D1: run
 		<span class="mono">wrangler d1 migrations apply quartu --remote</span>.
 	</p>
 {/if}
