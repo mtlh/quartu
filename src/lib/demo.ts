@@ -180,7 +180,8 @@ export const demoRuns: Run[] = [
 		exitCode: 1,
 		trigger: 'scheduled',
 		stdout: '',
-		stderr: ''
+		stderr: '',
+		durationMs: 60_000
 	},
 	{
 		id: 'demo-run-2',
@@ -191,6 +192,7 @@ export const demoRuns: Run[] = [
 		exitCode: 0,
 		trigger: 'scheduled',
 		stdout: '',
-		stderr: ''
+		stderr: '',
+		durationMs: 16 * 60_000
 	}
 ];

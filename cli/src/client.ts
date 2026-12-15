@@ -208,6 +208,33 @@ export interface RegistryRun {
 	trigger: string;
 	stdout: string;
 	stderr: string;
+	/** finishedAt − startedAt in ms (older servers: absent → undefined). */
+	durationMs?: number | null;
+}
+
+/** Mirror of the server RunStats (GET /api/v1/stats). successRate is 0–1. */
+export interface RegistryRunStats {
+	windowDays: number;
+	runCount: number;
+	successCount: number;
+	failureCount: number;
+	successRate: number | null;
+	avgDurationMs: number | null;
+	maxDurationMs: number | null;
+}
+
+export interface StatsResponse {
+	windowDays: number;
+	overview: RegistryRunStats;
+	perJob: Record<string, RegistryRunStats>;
+}
+
+/** Versioned registry export document (GET /api/v1/export); header values never present. */
+export interface RegistryExport {
+	version: number;
+	exportedAt: string;
+	jobs: Array<Record<string, unknown>>;
+	machines: Array<Record<string, unknown>>;
 }
 
 export interface RegistryMachine {
@@ -223,6 +250,8 @@ export interface RegistryMachine {
 export interface JobDetail {
 	job: RegistryJob;
 	runs: RegistryRun[];
+	/** Trailing-30-day aggregates (absent on older servers). */
+	stats?: RegistryRunStats;
 	previews: string[];
 }
 
@@ -427,6 +456,18 @@ export class QuartuClient {
 		return this.request<{ ok: boolean; deleted: string }>(`/api/v1/jobs/${encodeURIComponent(id)}`, {
 			method: 'DELETE'
 		});
+	}
+
+	getStats(params: { days?: number; jobId?: string } = {}): Promise<StatsResponse> {
+		const qs = new URLSearchParams();
+		if (params.days !== undefined) qs.set('days', String(params.days));
+		if (params.jobId) qs.set('jobId', params.jobId);
+		const suffix = qs.toString() ? `?${qs.toString()}` : '';
+		return this.request<StatsResponse>(`/api/v1/stats${suffix}`);
+	}
+
+	exportRegistry(): Promise<RegistryExport> {
+		return this.request<RegistryExport>('/api/v1/export');
 	}
 }
 

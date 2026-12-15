@@ -38,7 +38,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
 	if (!db) return json({ error: 'database not configured' }, { status: 503 });
-	if (!(await verifyToken(db, token))) return json({ error: 'invalid token' }, { status: 401 });
+	const verified = await verifyToken(db, token);
+	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
 
 	const body = (await request.json().catch(() => null)) as Body | null;
 	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
@@ -59,16 +60,20 @@ export const POST: RequestHandler = async ({ request }) => {
 	if ('error' in v) return json({ error: v.error }, { status: 400 });
 	// Idempotent upsert-by-name (scripted setup re-runs must not duplicate):
 	// same name updates in place unless ifNotExists asks to leave it alone.
-	const { job, created } = await createHttpJob(db, {
-		...input,
-		headers: v.headers,
-		timeoutMs: v.timeoutMs,
-		expectBodyPrefix: v.expectBodyPrefix,
-		method: v.method,
-		body: v.body,
-		expectedStatus: v.expectedStatus,
-		enabled: body.enabled !== false,
-		ifNotExists: body.ifNotExists === true
-	});
+	const { job, created } = await createHttpJob(
+		db,
+		{
+			...input,
+			headers: v.headers,
+			timeoutMs: v.timeoutMs,
+			expectBodyPrefix: v.expectBodyPrefix,
+			method: v.method,
+			body: v.body,
+			expectedStatus: v.expectedStatus,
+			enabled: body.enabled !== false,
+			ifNotExists: body.ifNotExists === true
+		},
+		{ kind: 'machine', ref: verified.machineId ?? verified.tokenId }
+	);
 	return json({ job, created }, { status: created ? 201 : 200 });
 };

@@ -1,6 +1,6 @@
 # Quartu — Design & Build Plan
 
-**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). Extended cron dialect implemented in both parsers (JAN–DEC/SUN–SAT names, `@yearly`…`@hourly` aliases, `?`, dom `L`/`<day>W`, dow `<weekday>L`/`<weekday>#<n>`; 6/7-field seconds/year forms remain explicitly rejected — see §8). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
+**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Governance & observability slice added (migration `0006`): secret-free audit trail, hourly run retention (`QUARTU_RUN_RETENTION_DAYS`, default 90), trailing-30-day run statistics, and versioned registry export/import (see §3/§8). Extended cron dialect implemented in both parsers (JAN–DEC/SUN–SAT names, `@yearly`…`@hourly` aliases, `?`, dom `L`/`<day>W`, dow `<weekday>L`/`<weekday>#<n>`; 6/7-field seconds/year forms remain explicitly rejected — see §8). Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
 **Decisions locked:** registry-first execution · Windows-only local (v1) · Cloudflare-only cloud (v1) · private single-user access.
 
 > Implementation notes: SvelteKit 3 removed `event.platform` — bindings/secrets are read via
@@ -83,7 +83,29 @@ jobs      (id, name, target,            -- local | cloud | http
            created_at, updated_at)
 runs      (id, job_id, started_at, finished_at, exit_code, trigger,  -- scheduled | manual | sync-import
            stdout_truncated, stderr_truncated, created_at)
+audit_events (id, actor_kind,               -- machine | session | system (+ actor_ref)
+              actor_ref, action, target_type, target_id, summary, created_at)  -- migration 0006
 ```
+
+**Governance & observability (implemented):** audit events are written for token
+creation, HTTP job create/upsert/patch/delete, enable/disable toggles, job
+deletion, and one aggregate row per sync/cloud-sync that changed anything
+(never per-job-per-sync, and nothing for a no-change sync). Summaries are
+secret-free by construction (field names and counts, never header values,
+bodies, commands, output or token material) and recording is best-effort so an
+audit failure cannot break the mutation. Primary read surface: the Settings
+**Audit trail** section; `GET /api/v1/audit` (machine-token) is its API twin.
+Run retention runs hourly in the `quartu-cron` Worker (`QUARTU_RUN_RETENTION_DAYS`,
+default 90, `0` disables; invalid → default), deleting in bounded batches of
+500 and **never a job's latest run**, preserving last-status context. Stats are
+trailing-30-day aggregates (run count, success rate over exited runs, avg/max
+duration from `finished_at − started_at`) on the overview, job page and run
+history, via `GET /api/v1/stats`; demo mode computes the same shapes from demo
+runs. Registry export (`GET /api/v1/export`, Settings download, `quartu export`)
+is versioned JSON with header values reduced to names, local commands
+fingerprint-only and no token hashes; `quartu import` recreates HTTP jobs
+(upsert by name) and reports local/cloud rows as skipped, since they cannot be
+recreated server-side by design.
 
 Identity: a job is uniquely keyed by `(source, machine_id, native_id)` where
 `native_id` is the Task Scheduler task path (local) or Worker name + trigger
@@ -189,7 +211,10 @@ package sharing only the HTTP API contract. Release flow mirrors Pulse
   containers in the cloud — a permanent non-goal by platform design (Workers
   have no shell/process execution; faking a "cloud shell" target would break
   the registry-first security model), HTTP methods/bodies/statuses are the
-  executable cloud surface; replacing OS schedulers (Quartu wraps them, doesn't fight them).
+  executable cloud surface; replacing OS schedulers (Quartu wraps them, doesn't fight them);
+  Prometheus/OpenTelemetry metrics exporters — the JSON stats/audit APIs
+  (`GET /api/v1/stats`, `GET /api/v1/audit`) are the documented observability
+  interface at personal-tool scale, deliberately not half-built exporters.
 - **Cron dialect (implemented):** 5 fields (`minute hour dom month dow`) with
   `*`/steps/values/ranges/lists; JAN–DEC and SUN–SAT names anywhere a number
   is allowed in month/dow (case-insensitive, mixed name/number ranges ok);

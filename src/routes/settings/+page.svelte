@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -95,6 +96,59 @@
 									never
 								{/if}
 							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>
+
+<section class="card" aria-labelledby="registry-export">
+	<h2 id="registry-export">Registry export</h2>
+	<p class="hint">
+		Versioned JSON backup of every job and machine. Header values, local commands and token hashes
+		are never included (header names and command fingerprints only).
+	</p>
+	{#if data.mode === 'demo'}
+		<p class="empty">Export needs D1.</p>
+	{:else}
+		<p>
+			<a class="btn secondary" href={resolve('/settings/export')}>Download export (JSON)</a>
+		</p>
+	{/if}
+</section>
+
+<section class="card card--table" aria-labelledby="audit">
+	<h2 id="audit">Audit trail</h2>
+	<p class="hint">
+		Recent registry mutations (secret-free: no header values, commands, output or tokens).
+	</p>
+	{#if data.auditEvents.length === 0}
+		<p class="empty">No audit events recorded yet.</p>
+	{:else}
+		<!-- Scrollable regions must be keyboard-focusable. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events">
+			<table class="jobs">
+				<caption class="visually-hidden">Recent audit events</caption>
+				<thead>
+					<tr>
+						<th scope="col">When</th>
+						<th scope="col">Actor</th>
+						<th scope="col">Action</th>
+						<th scope="col">Summary</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.auditEvents as e (e.id)}
+						<tr>
+							<td>
+								<time datetime={dateTimeAttr(e.createdAt)}>{formatDateTime(e.createdAt)}</time>
+							</td>
+							<td>{e.actorKind}</td>
+							<td class="mono">{e.action}</td>
+							<td>{e.summary}</td>
 						</tr>
 					{/each}
 				</tbody>

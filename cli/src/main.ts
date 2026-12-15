@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import pc from 'picocolors';
@@ -936,7 +936,11 @@ export function createProgram(): Command {
 			}
 			const { QuartuClient } = await import('./client.js');
 			const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
-			const [{ jobs }, { machines }] = await Promise.all([client.listJobs(), client.listMachines()]);
+			const [{ jobs }, { machines }, stats] = await Promise.all([
+				client.listJobs(),
+				client.listMachines(),
+				client.getStats().catch(() => null)
+			]);
 			const localJobs = jobs.filter((j) => j.target === 'local');
 			const cloudJobs = jobs.filter((j) => j.target !== 'local');
 			const failed = jobs.filter((j) => j.enabled && j.lastStatus === 'failed');
@@ -947,11 +951,17 @@ export function createProgram(): Command {
 			const onlineMachines = machines.filter((m) => m.online).length;
 			const counts = { local: localJobs.length, cloud: cloudJobs.length, failed: failed.length, onlineMachines };
 			if (opts.json) {
-				printJson({ source: 'server', counts, failed, upcoming, machines });
+				printJson({ source: 'server', counts, failed, upcoming, machines, stats });
 			} else if (!opts.quiet) {
 				process.stdout.write(
 					`Local jobs: ${counts.local} · Cloud/HTTP jobs: ${counts.cloud} · Failing now: ${counts.failed} · Machines online: ${onlineMachines}/${machines.length}\n`
 				);
+				if (stats) {
+					const o = stats.overview;
+					const rate = o.successRate === null ? '—' : `${Math.round(o.successRate * 100)}%`;
+					const avg = o.avgDurationMs === null ? '—' : `${(o.avgDurationMs / 1000).toFixed(1)}s avg`;
+					process.stdout.write(`Runs (last ${o.windowDays} days): ${o.runCount} · ${rate} success · ${avg}\n`);
+				}
 				if (failed.length > 0) {
 					process.stdout.write('\nNeeds attention:\n');
 					for (const j of failed) process.stdout.write(`  ${formatRegistryJob(j)}\n`);
@@ -1041,6 +1051,13 @@ export function createProgram(): Command {
 					}
 					process.stdout.write(`  Machine: ${j.machineName ?? '— (cloud)'}\n`);
 					process.stdout.write(`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`);
+					if (detail.stats) {
+						const s = detail.stats;
+						const rate = s.successRate === null ? '—' : `${Math.round(s.successRate * 100)}%`;
+						const avg = s.avgDurationMs === null ? '—' : `${(s.avgDurationMs / 1000).toFixed(1)}s`;
+						const max = s.maxDurationMs === null ? '—' : `${(s.maxDurationMs / 1000).toFixed(1)}s`;
+						process.stdout.write(`  Runs (last ${s.windowDays} days): ${s.runCount} · ${rate} success · avg ${avg} · max ${max}\n`);
+					}
 					process.stdout.write(`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`);
 					if (detail.previews.length > 0) {
 						process.stdout.write('  Upcoming:\n');
@@ -1431,6 +1448,74 @@ export function createProgram(): Command {
 		}
 	});
 	program.addCommand(deleteCmd);
+
+	// ---------- export / import (registry backup) ----------
+	const exportCmd = new Command('export')
+		.description('Export the registry as versioned JSON (header values, commands, tokens never included)')
+		.option('--out <path>', 'write to this file instead of stdout');
+	addCommon(exportCmd);
+	exportCmd.action(async (_options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as { out?: string };
+		try {
+			const { serializeExport, parseExportFile } = await import('./registry-transfer.js');
+			const client = await registryClient(opts);
+			const doc = await client.exportRegistry();
+			// Round-trip through the parser so the file on disk is normalised
+			// and defensively redacted (header names only, version checked).
+			const text = serializeExport(parseExportFile(JSON.stringify(doc)));
+			if (local.out) {
+				writeFileSync(local.out, text, 'utf8');
+				if (opts.json) printJson({ ok: true, out: local.out, version: doc.version, jobs: doc.jobs.length, machines: doc.machines.length });
+				else if (!opts.quiet) process.stdout.write(`Exported ${doc.jobs.length} job(s) and ${doc.machines.length} machine(s) to ${local.out}\n`);
+			} else {
+				process.stdout.write(text);
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(exportCmd);
+
+	const importCmd = new Command('import')
+		.description('Import an export file: recreate HTTP jobs by name; local/cloud rows are reported skipped')
+		.argument('<path>', 'export JSON file written by `quartu export`')
+		.option('--dry-run', 'show what would be imported/skipped without calling the server');
+	addCommon(importCmd);
+	importCmd.action(async (path: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		try {
+			const { ConfigError } = await import('./config.js');
+			const { parseExportFile, planImport, importExport } = await import('./registry-transfer.js');
+			if (!existsSync(path)) throw new ConfigError(`Export file not found: ${path}`);
+			const data = parseExportFile(readFileSync(path, 'utf8'));
+			if (dryRun) {
+				const plan = planImport(data);
+				if (opts.json) printJson({ dryRun: true, ...plan });
+				else if (!opts.quiet) {
+					process.stdout.write(`[dry-run] Would import ${plan.httpJobs.length} HTTP job(s): ${plan.httpJobs.map((j) => j.name).join(', ') || '—'}\n`);
+					for (const s of plan.skipped) process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
+				}
+				return;
+			}
+			const client = await registryClient(opts);
+			const result = await importExport(client, data);
+			if (opts.json) {
+				printJson({ ok: true, ...result });
+			} else if (!opts.quiet) {
+				process.stdout.write(`Imported ${result.created.length} created, ${result.updated.length} updated, ${result.skipped.length} skipped.\n`);
+				for (const name of result.created) process.stdout.write(`  created ${name}\n`);
+				for (const name of result.updated) process.stdout.write(`  updated ${name}\n`);
+				for (const s of result.skipped) process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
+				if (result.headerNamesOnly.length > 0)
+					process.stdout.write(`Note: header values and request bodies are never exported — re-supply them for: ${result.headerNamesOnly.join(', ')}\n`);
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(importCmd);
 
 	return program;
 }

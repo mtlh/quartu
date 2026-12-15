@@ -10,7 +10,16 @@ import {
 	validateHttpJob
 } from '#lib/http-job';
 import type { HttpJobInput } from '#lib/http-job';
-import type { Job, JobStatus, Machine, Run, TokenInfo } from '#lib/types';
+import type {
+	AuditActorKind,
+	AuditEvent,
+	Job,
+	JobStatus,
+	Machine,
+	Run,
+	RunStats,
+	TokenInfo
+} from '#lib/types';
 import { hashToken } from './auth';
 
 export type Db = D1Database | undefined;
@@ -134,11 +143,224 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 const JOB_SELECT = `SELECT j.*, m.name AS machine_name FROM jobs j
   LEFT JOIN machines m ON m.id = j.machine_id`;
 
+/* ---------- runs: duration + statistics (pure seams, SQL feeds the same shapes) ---------- */
+
+export const STATS_WINDOW_DAYS = 30;
+
+/** finishedAt − startedAt in ms; null when either bound is missing/unparseable/negative. */
+export function runDurationMs(
+	startedAt: string,
+	finishedAt: string | null | undefined
+): number | null {
+	if (!finishedAt) return null;
+	const start = new Date(startedAt).getTime();
+	const finish = new Date(finishedAt).getTime();
+	if (Number.isNaN(start) || Number.isNaN(finish) || finish < start) return null;
+	return finish - start;
+}
+
+function rowToRun(r: Record<string, unknown>): Run {
+	const startedAt = String(r['started_at']);
+	const finishedAt = (r['finished_at'] as string | null) ?? null;
+	return {
+		id: String(r['id']),
+		jobId: String(r['job_id']),
+		jobName: String(r['job_name'] ?? ''),
+		startedAt,
+		finishedAt,
+		exitCode: (r['exit_code'] as number | null) ?? null,
+		trigger: String(r['trigger'] ?? 'scheduled'),
+		stdout: String(r['stdout_truncated'] ?? ''),
+		stderr: String(r['stderr_truncated'] ?? ''),
+		durationMs: runDurationMs(startedAt, finishedAt)
+	};
+}
+
+export function emptyRunStats(windowDays: number): RunStats {
+	return {
+		windowDays,
+		runCount: 0,
+		successCount: 0,
+		failureCount: 0,
+		successRate: null,
+		avgDurationMs: null,
+		maxDurationMs: null
+	};
+}
+
+/**
+ * Aggregate stats from in-memory runs (demo mode; the same definition the SQL
+ * aggregates use): runs started within the trailing window, exit 0 = success,
+ * any other recorded exit code = failure, duration from finished−started.
+ */
+export function computeRunStats(
+	runs: Pick<Run, 'startedAt' | 'finishedAt' | 'exitCode' | 'durationMs'>[],
+	windowDays: number = STATS_WINDOW_DAYS,
+	now = new Date()
+): RunStats {
+	const stats = emptyRunStats(windowDays);
+	const cutoff = now.getTime() - windowDays * 86_400_000;
+	let durationSum = 0;
+	let durationCount = 0;
+	for (const r of runs) {
+		const started = new Date(r.startedAt).getTime();
+		if (Number.isNaN(started) || started < cutoff) continue;
+		stats.runCount++;
+		if (r.exitCode === 0) stats.successCount++;
+		else if (r.exitCode !== null && r.exitCode !== undefined) stats.failureCount++;
+		const duration = r.durationMs ?? runDurationMs(r.startedAt, r.finishedAt);
+		if (duration !== null) {
+			durationSum += duration;
+			durationCount++;
+			stats.maxDurationMs = Math.max(stats.maxDurationMs ?? 0, duration);
+		}
+	}
+	const exited = stats.successCount + stats.failureCount;
+	stats.successRate = exited > 0 ? stats.successCount / exited : null;
+	stats.avgDurationMs = durationCount > 0 ? Math.round(durationSum / durationCount) : null;
+	if (stats.maxDurationMs !== null) stats.maxDurationMs = Math.round(stats.maxDurationMs);
+	return stats;
+}
+
+/** Map one SQL aggregate row (see getRunStats) onto RunStats. */
+export function statsFromAggregateRow(
+	row: Record<string, unknown> | null | undefined,
+	windowDays: number
+): RunStats {
+	const stats = emptyRunStats(windowDays);
+	if (!row) return stats;
+	stats.runCount = Number(row['run_count'] ?? 0) || 0;
+	stats.successCount = Number(row['success_count'] ?? 0) || 0;
+	stats.failureCount = Number(row['failure_count'] ?? 0) || 0;
+	const exited = Number(row['exited_count'] ?? stats.successCount + stats.failureCount) || 0;
+	stats.successRate = exited > 0 ? stats.successCount / exited : null;
+	const avg = row['avg_duration_ms'];
+	const max = row['max_duration_ms'];
+	stats.avgDurationMs = typeof avg === 'number' && Number.isFinite(avg) ? Math.round(avg) : null;
+	stats.maxDurationMs = typeof max === 'number' && Number.isFinite(max) ? Math.round(max) : null;
+	return stats;
+}
+
+const STATS_AGGREGATE = `
+  COUNT(*) AS run_count,
+  COALESCE(SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END), 0) AS success_count,
+  COALESCE(SUM(CASE WHEN exit_code IS NOT NULL AND exit_code != 0 THEN 1 ELSE 0 END), 0) AS failure_count,
+  COALESCE(SUM(CASE WHEN exit_code IS NOT NULL THEN 1 ELSE 0 END), 0) AS exited_count,
+  AVG(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 END) AS avg_duration_ms,
+  MAX(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 END) AS max_duration_ms`;
+
+/** Run statistics over the trailing `days` window (default 30), optionally for one job. */
+export async function getRunStats(
+	db: D1Database,
+	opts: { jobId?: string; days?: number } = {}
+): Promise<RunStats> {
+	const days = clampStatsDays(opts.days);
+	const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+	const where = opts.jobId ? ' WHERE job_id = ? AND started_at >= ?' : ' WHERE started_at >= ?';
+	const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
+	const row = await db
+		.prepare(`SELECT ${STATS_AGGREGATE} FROM runs${where}`)
+		.bind(...binds)
+		.first<Record<string, unknown>>();
+	return statsFromAggregateRow(row, days);
+}
+
+/** Per-job run statistics over the trailing window, keyed by job id. */
+export async function listJobRunStats(
+	db: D1Database,
+	days: number = STATS_WINDOW_DAYS
+): Promise<Record<string, RunStats>> {
+	const windowDays = clampStatsDays(days);
+	const cutoff = new Date(Date.now() - windowDays * 86_400_000).toISOString();
+	const res = await db
+		.prepare(`SELECT job_id, ${STATS_AGGREGATE} FROM runs WHERE started_at >= ? GROUP BY job_id`)
+		.bind(cutoff)
+		.all<Record<string, unknown>>();
+	const out: Record<string, RunStats> = {};
+	for (const row of res.results ?? [])
+		out[String(row['job_id'])] = statsFromAggregateRow(row, windowDays);
+	return out;
+}
+
+function clampStatsDays(days: number | undefined): number {
+	if (days === undefined || !Number.isFinite(days)) return STATS_WINDOW_DAYS;
+	return Math.min(3650, Math.max(1, Math.floor(days)));
+}
+
+/* ---------- audit trail (secret-free by construction) ---------- */
+
+export interface AuditActor {
+	kind: AuditActorKind;
+	/** Machine id (or token id when unbound) for machine actors; null otherwise. */
+	ref?: string | null;
+}
+
+/** Defensive cap for summaries: single line, bounded length. Callers must never pass secrets. */
+export function sanitizeAuditSummary(summary: string): string {
+	return summary.replace(/\s+/g, ' ').trim().slice(0, 500);
+}
+
+/**
+ * Append one audit event. Best-effort: an audit failure (e.g. migration 0006
+ * not yet applied) is logged and swallowed so it can never break the mutation
+ * it records. NEVER pass header values, bodies, commands, output or tokens.
+ */
+export async function recordAudit(
+	db: D1Database,
+	actor: AuditActor,
+	action: string,
+	targetType: string,
+	targetId: string | null,
+	summary: string
+): Promise<void> {
+	try {
+		await db
+			.prepare(
+				'INSERT INTO audit_events (id, actor_kind, actor_ref, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+			)
+			.bind(
+				crypto.randomUUID(),
+				actor.kind,
+				actor.ref ?? null,
+				action,
+				targetType,
+				targetId,
+				sanitizeAuditSummary(summary),
+				new Date().toISOString()
+			)
+			.run();
+	} catch (err) {
+		console.error('recordAudit failed (mutation already applied):', err);
+	}
+}
+
+/** Most recent audit events, newest first. */
+export async function listAuditEvents(db: D1Database, limit = 50): Promise<AuditEvent[]> {
+	const capped = Math.min(200, Math.max(1, Math.floor(limit) || 50));
+	const res = await db
+		.prepare('SELECT * FROM audit_events ORDER BY created_at DESC, id DESC LIMIT ?')
+		.bind(capped)
+		.all<Record<string, unknown>>();
+	return (res.results ?? []).map((r) => ({
+		id: String(r['id']),
+		actorKind: ((r['actor_kind'] as string) ?? 'system') as AuditActorKind,
+		actorRef: (r['actor_ref'] as string | null) ?? null,
+		action: String(r['action'] ?? ''),
+		targetType: String(r['target_type'] ?? ''),
+		targetId: (r['target_id'] as string | null) ?? null,
+		summary: String(r['summary'] ?? ''),
+		createdAt: String(r['created_at'] ?? '')
+	}));
+}
+
 export interface DashboardData {
 	mode: 'live' | 'demo';
 	jobs: Job[];
 	runs: Run[];
 	machines: Machine[];
+	/** Trailing-30-day aggregates (see getRunStats); zeroed in demo when no runs fall in-window. */
+	overviewStats: RunStats;
+	jobStats: Record<string, RunStats>;
 }
 
 function online(lastSeenAt: string | null): boolean {
@@ -175,25 +397,21 @@ export async function loadDashboard(
 		const machinesPromise = db
 			.prepare('SELECT * FROM machines ORDER BY name')
 			.all<Record<string, unknown>>();
-		const [jobsRes, runsRes, machRes] = await Promise.all([
+		// Stats are independent reads too; a no-runs DB yields zeroes
+		// via the aggregate fallbacks rather than failing the page.
+		const statsPromise = getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS));
+		const jobStatsPromise = listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>);
+		const [jobsRes, runsRes, machRes, overviewStats, jobStats] = await Promise.all([
 			jobsPromise,
 			runsPromise,
-			machinesPromise
+			machinesPromise,
+			statsPromise,
+			jobStatsPromise
 		]);
 		const jobs = (jobsRes.results ?? []).map((r) => rowToJob(r));
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
-		const runs: Run[] = (runsRes.results ?? []).map((r) => ({
-			id: String(r['id']),
-			jobId: String(r['job_id']),
-			jobName: String(r['job_name'] ?? ''),
-			startedAt: String(r['started_at']),
-			finishedAt: (r['finished_at'] as string | null) ?? null,
-			exitCode: (r['exit_code'] as number | null) ?? null,
-			trigger: String(r['trigger'] ?? 'scheduled'),
-			stdout: String(r['stdout_truncated'] ?? ''),
-			stderr: String(r['stderr_truncated'] ?? '')
-		}));
+		const runs: Run[] = (runsRes.results ?? []).map(rowToRun);
 		const machines: Machine[] = (machRes.results ?? []).map((m) => {
 			const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
 			return {
@@ -206,7 +424,7 @@ export async function loadDashboard(
 				online: online(lastSeenAt)
 			};
 		});
-		return { mode: 'live', jobs, runs, machines };
+		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats };
 	} catch (err) {
 		console.error('loadDashboard failed, falling back to demo data:', err);
 		return demoData(target, jobId);
@@ -217,11 +435,18 @@ function demoData(target?: string, jobId?: string): DashboardData {
 	const jobs = demoJobs.filter((j) =>
 		target === 'cloud' ? j.target !== 'local' : target === 'local' ? j.target === 'local' : true
 	);
+	const jobStats: Record<string, RunStats> = {};
+	for (const r of demoRuns) {
+		if (!jobStats[r.jobId])
+			jobStats[r.jobId] = computeRunStats(demoRuns.filter((x) => x.jobId === r.jobId));
+	}
 	return {
 		mode: 'demo',
 		jobs,
 		runs: jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns,
-		machines: demoMachines
+		machines: demoMachines,
+		overviewStats: computeRunStats(demoRuns),
+		jobStats
 	};
 }
 
@@ -281,17 +506,7 @@ export async function listRuns(
 		)
 		.bind(...(opts.jobId ? [opts.jobId, limit] : [limit]))
 		.all<Record<string, unknown>>();
-	return (res.results ?? []).map((r) => ({
-		id: String(r['id']),
-		jobId: String(r['job_id']),
-		jobName: String(r['job_name'] ?? ''),
-		startedAt: String(r['started_at']),
-		finishedAt: (r['finished_at'] as string | null) ?? null,
-		exitCode: (r['exit_code'] as number | null) ?? null,
-		trigger: String(r['trigger'] ?? 'scheduled'),
-		stdout: String(r['stdout_truncated'] ?? ''),
-		stderr: String(r['stderr_truncated'] ?? '')
-	}));
+	return (res.results ?? []).map(rowToRun);
 }
 
 export async function listMachines(db: D1Database): Promise<Machine[]> {
@@ -329,7 +544,8 @@ export interface CreateHttpJobResult {
  */
 export async function createHttpJob(
 	db: D1Database,
-	input: HttpJobInput
+	input: HttpJobInput,
+	actor: AuditActor = { kind: 'session' }
 ): Promise<CreateHttpJobResult> {
 	const v = validateHttpJob(input);
 	if ('error' in v) throw new Error(v.error);
@@ -374,6 +590,14 @@ export async function createHttpJob(
 			.run();
 		const job = await getJob(db, existing.id);
 		if (!job) throw new Error('failed to load HTTP job');
+		await recordAudit(
+			db,
+			actor,
+			'job.upserted',
+			'job',
+			job.id,
+			`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'} (upsert by name)`
+		);
 		return { job, created: false };
 	}
 
@@ -404,6 +628,14 @@ export async function createHttpJob(
 		.run();
 	const job = await getJob(db, id);
 	if (!job) throw new Error('failed to create HTTP job');
+	await recordAudit(
+		db,
+		actor,
+		'job.created',
+		'job',
+		job.id,
+		`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'}`
+	);
 	return { job, created: true };
 }
 
@@ -437,7 +669,8 @@ async function getJobRaw(db: D1Database, id: string): Promise<Job | null> {
 export async function patchJob(
 	db: D1Database,
 	id: string,
-	patch: PatchJobInput
+	patch: PatchJobInput,
+	actor: AuditActor = { kind: 'session' }
 ): Promise<Job | { error: string }> {
 	const job = await getJobRaw(db, id);
 	if (!job) return { error: 'job not found' };
@@ -524,23 +757,76 @@ export async function patchJob(
 		)
 		.run();
 	const updated = await getJob(db, id);
-	return updated ?? { error: 'job not found' };
+	if (!updated) return { error: 'job not found' };
+	// Audit field NAMES only — never values (headers/url may carry secrets).
+	const changedFields = Object.keys(patch).filter(
+		(k) => patch[k as keyof PatchJobInput] !== undefined
+	);
+	if (editsDefinition) {
+		await recordAudit(
+			db,
+			actor,
+			'job.patched',
+			'job',
+			id,
+			`Job "${updated.name}" patched fields: ${changedFields.join(', ') || '(none)'}`
+		);
+	}
+	if (patch.enabled !== undefined && patch.enabled !== job.enabled) {
+		await recordAudit(
+			db,
+			actor,
+			patch.enabled ? 'job.enabled' : 'job.disabled',
+			'job',
+			id,
+			`Job "${updated.name}" ${patch.enabled ? 'enabled' : 'disabled'}`
+		);
+	}
+	return updated;
 }
 
-export async function deleteJob(db: D1Database, id: string): Promise<boolean> {
+export async function deleteJob(
+	db: D1Database,
+	id: string,
+	actor: AuditActor = { kind: 'session' }
+): Promise<boolean> {
 	const job = await getJob(db, id);
 	if (!job) return false;
 	await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(id).run();
 	await db.prepare('DELETE FROM jobs WHERE id = ?').bind(id).run();
+	await recordAudit(
+		db,
+		actor,
+		'job.deleted',
+		'job',
+		id,
+		`Job "${job.name}" (${job.target}/${job.source}) deleted with its runs`
+	);
 	return true;
 }
 
-export async function setJobEnabled(db: Db, id: string, enabled: boolean): Promise<void> {
+export async function setJobEnabled(
+	db: Db,
+	id: string,
+	enabled: boolean,
+	actor: AuditActor = { kind: 'session' }
+): Promise<void> {
 	if (!db || id.startsWith('demo-')) return;
+	const job = await getJob(db, id);
 	await db
 		.prepare('UPDATE jobs SET enabled = ?, updated_at = ? WHERE id = ?')
 		.bind(enabled ? 1 : 0, new Date().toISOString(), id)
 		.run();
+	if (job && job.enabled !== enabled) {
+		await recordAudit(
+			db,
+			actor,
+			enabled ? 'job.enabled' : 'job.disabled',
+			'job',
+			id,
+			`Job "${job.name}" ${enabled ? 'enabled' : 'disabled'}`
+		);
+	}
 }
 
 /* ---------- machines & tokens ---------- */
@@ -586,17 +872,28 @@ export async function listTokens(db: Db): Promise<TokenInfo[]> {
 export async function createToken(
 	db: D1Database,
 	label: string,
-	machineId: string | null
+	machineId: string | null,
+	actor: AuditActor = { kind: 'session' }
 ): Promise<string> {
 	const { newToken } = await import('./auth');
 	const token = newToken();
 	const now = new Date().toISOString();
+	const tokenId = crypto.randomUUID();
 	await db
 		.prepare(
 			'INSERT INTO api_tokens (id, machine_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)'
 		)
-		.bind(crypto.randomUUID(), machineId, label, hashToken(token), now)
+		.bind(tokenId, machineId, label, hashToken(token), now)
 		.run();
+	// Label + bound machine only — never the token or its hash.
+	await recordAudit(
+		db,
+		actor,
+		'token.created',
+		'api_token',
+		tokenId,
+		`Machine token "${label.slice(0, 80)}" created${machineId ? ' bound to a machine' : ''}`
+	);
 	return token;
 }
 
@@ -706,7 +1003,8 @@ export function resolveCommandFingerprint(job: SyncJobInput): string | null {
 export async function syncJobs(
 	db: D1Database,
 	machineId: string,
-	jobs: SyncJobInput[]
+	jobs: SyncJobInput[],
+	actor: AuditActor = { kind: 'machine', ref: machineId }
 ): Promise<Record<string, string>> {
 	const now = new Date().toISOString();
 	const jobIds: Record<string, string> = {};
@@ -723,16 +1021,36 @@ export async function syncJobs(
 	// existence checks and for pruning — instead of 2+ round trips per job.
 	const existingRes = await db
 		.prepare(
-			`SELECT id, source, native_id FROM jobs WHERE machine_id = ? AND source IN (${sources
-				.map(() => '?')
-				.join(',')}) AND native_id IS NOT NULL`
+			`SELECT id, source, native_id, name, target, cron_expr, timezone, command_fingerprint,
+			 native_schedule, enabled, tags, next_run_at, last_status
+			 FROM jobs WHERE machine_id = ? AND source IN (${sources
+					.map(() => '?')
+					.join(',')}) AND native_id IS NOT NULL`
 		)
 		.bind(machineId, ...sources)
-		.all<{ id: string; source: string; native_id: string }>();
+		.all<{
+			id: string;
+			source: string;
+			native_id: string;
+			name: string;
+			target: string;
+			cron_expr: string | null;
+			timezone: string;
+			command_fingerprint: string | null;
+			native_schedule: string | null;
+			enabled: number;
+			tags: string;
+			next_run_at: string | null;
+			last_status: string | null;
+		}>();
 	const existingByKey = new Map<string, string>();
+	const existingRowByKey = new Map<string, NonNullable<typeof existingRes.results>[number]>();
 	for (const row of existingRes.results ?? []) {
 		existingByKey.set(`${row.source}\0${row.native_id}`, row.id);
+		existingRowByKey.set(`${row.source}\0${row.native_id}`, row);
 	}
+	let addedCount = 0;
+	let changedCount = 0;
 	const statements: D1PreparedStatement[] = [];
 	for (const job of uniqueJobs) {
 		const source = job.source ?? 'imported';
@@ -742,6 +1060,24 @@ export async function syncJobs(
 		// Metadata-only: plaintext command + cwd are never persisted for local
 		// jobs (command column stays '', cwd NULL) — only the fingerprint.
 		const fingerprint = resolveCommandFingerprint(job);
+		// Change detection for the audit trail only (the UPDATE still runs as
+		// before): compare the fields this sync overwrites, so an unchanged
+		// snapshot produces no audit row.
+		const prior = existingRowByKey.get(`${source}\0${job.nativeId}`);
+		if (!prior) addedCount++;
+		else if (
+			prior.name !== job.name ||
+			prior.target !== target ||
+			prior.cron_expr !== job.cronExpr ||
+			prior.timezone !== (job.timezone ?? 'UTC') ||
+			prior.command_fingerprint !== fingerprint ||
+			prior.native_schedule !== (job.nativeSchedule ?? null) ||
+			prior.enabled !== (job.enabled ? 1 : 0) ||
+			prior.tags !== JSON.stringify(job.tags ?? []) ||
+			prior.next_run_at !== (job.nextRunAt ?? null) ||
+			prior.last_status !== (job.lastStatus ?? null)
+		)
+			changedCount++;
 		if (existingId) {
 			statements.push(
 				db
@@ -802,13 +1138,26 @@ export async function syncJobs(
 		if (!keepBySource.has(source)) keepBySource.set(source, new Set());
 		keepBySource.get(source)!.add(job.nativeId);
 	}
+	let prunedCount = 0;
 	for (const row of existingRes.results ?? []) {
 		if (!keepBySource.get(row.source)?.has(row.native_id)) {
+			prunedCount++;
 			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
 			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
 		}
 	}
 	if (statements.length > 0) await db.batch(statements);
+	// One aggregate event per sync that changed anything — never per job.
+	if (addedCount + changedCount + prunedCount > 0) {
+		await recordAudit(
+			db,
+			actor,
+			'sync.completed',
+			'machine',
+			machineId,
+			`Sync applied: ${uniqueJobs.length} reported, ${addedCount} added, ${changedCount} changed, ${prunedCount} pruned`
+		);
+	}
 	return jobIds;
 }
 
@@ -819,21 +1168,49 @@ export async function syncJobs(
  * Full-snapshot semantics: previously imported cloud jobs not in this
  * payload are removed.
  */
-export async function syncCloudJobs(db: D1Database, jobs: SyncJobInput[]): Promise<number> {
+export async function syncCloudJobs(
+	db: D1Database,
+	jobs: SyncJobInput[],
+	actor: AuditActor = { kind: 'machine', ref: null }
+): Promise<number> {
 	const now = new Date().toISOString();
 	// Same dedupe/batch treatment as syncJobs: last duplicate wins.
 	const uniqueJobs = [...new Map(jobs.map((j) => [j.nativeId, j] as const)).values()];
 	// One pre-select reused for existence checks and pruning.
 	const res = await db
 		.prepare(
-			"SELECT id, native_id FROM jobs WHERE source = 'cloudflare' AND machine_id IS NULL AND native_id IS NOT NULL"
+			"SELECT id, native_id, name, cron_expr, timezone, enabled, next_run_at FROM jobs WHERE source = 'cloudflare' AND machine_id IS NULL AND native_id IS NOT NULL"
 		)
-		.all<{ id: string; native_id: string }>();
+		.all<{
+			id: string;
+			native_id: string;
+			name: string;
+			cron_expr: string | null;
+			timezone: string;
+			enabled: number;
+			next_run_at: string | null;
+		}>();
 	const existingByNativeId = new Map<string, string>();
-	for (const row of res.results ?? []) existingByNativeId.set(row.native_id, row.id);
+	const existingRowByNativeId = new Map<string, NonNullable<typeof res.results>[number]>();
+	for (const row of res.results ?? []) {
+		existingByNativeId.set(row.native_id, row.id);
+		existingRowByNativeId.set(row.native_id, row);
+	}
+	let addedCount = 0;
+	let changedCount = 0;
 	const statements: D1PreparedStatement[] = [];
 	for (const job of uniqueJobs) {
 		const existingId = existingByNativeId.get(job.nativeId);
+		const prior = existingRowByNativeId.get(job.nativeId);
+		if (!prior) addedCount++;
+		else if (
+			prior.name !== job.name ||
+			prior.cron_expr !== job.cronExpr ||
+			prior.timezone !== (job.timezone ?? 'UTC') ||
+			prior.enabled !== (job.enabled ? 1 : 0) ||
+			prior.next_run_at !== (job.nextRunAt ?? null)
+		)
+			changedCount++;
 		if (existingId) {
 			statements.push(
 				db
@@ -876,13 +1253,25 @@ export async function syncCloudJobs(db: D1Database, jobs: SyncJobInput[]): Promi
 		}
 	}
 	const keep = new Set(uniqueJobs.map((j) => j.nativeId));
+	let prunedCount = 0;
 	for (const row of res.results ?? []) {
 		if (!keep.has(row.native_id)) {
+			prunedCount++;
 			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
 			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
 		}
 	}
 	if (statements.length > 0) await db.batch(statements);
+	if (addedCount + changedCount + prunedCount > 0) {
+		await recordAudit(
+			db,
+			actor,
+			'cloud_sync.completed',
+			'registry',
+			null,
+			`Cloud sync applied: ${uniqueJobs.length} reported, ${addedCount} added, ${changedCount} changed, ${prunedCount} pruned`
+		);
+	}
 	return jobs.length;
 }
 
@@ -936,4 +1325,112 @@ export async function recordRun(
 			.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
 	]);
 	return id;
+}
+
+/* ---------- registry export (versioned, redacted by construction) ---------- */
+
+export const REGISTRY_EXPORT_VERSION = 1;
+
+export interface ExportJob {
+	id: string;
+	name: string;
+	target: Job['target'];
+	machineId: string | null;
+	machineName: string | null;
+	source: string;
+	nativeId: string | null;
+	cronExpr: string | null;
+	timezone: string;
+	enabled: boolean;
+	tags: string[];
+	lastRunAt: string | null;
+	nextRunAt: string | null;
+	lastStatus: JobStatus;
+	createdAt: string;
+	updatedAt: string;
+	/** Local jobs: SHA-256 of the command (the only command data that exists server-side). */
+	commandFingerprint: string | null;
+	/** HTTP jobs only. */
+	url: string | null;
+	timeoutMs: number;
+	expectBodyPrefix: string | null;
+	/** HTTP jobs only: request method (not a secret — exported so import recreates it). */
+	method: Job['method'];
+	/** HTTP jobs only: exact expected status or null (not a secret). */
+	expectedStatus: number | null;
+	/**
+	 * Whether the job carries a request body. The body itself is a secret and
+	 * is NEVER exported (only this "set" indicator) — re-supply it on import.
+	 */
+	bodySet: boolean;
+	/** Header NAMES only — values are secrets and are never exported. */
+	headerNames: string[];
+}
+
+export interface ExportMachine {
+	id: string;
+	name: string;
+	os: string;
+	cliVersion: string;
+	lastSeenAt: string | null;
+	createdAt: string;
+}
+
+export interface RegistryExport {
+	version: number;
+	exportedAt: string;
+	jobs: ExportJob[];
+	machines: ExportMachine[];
+}
+
+/**
+ * Build the owner registry export. Redaction is structural: header values are
+ * replaced by their names, request bodies by a `bodySet` indicator, local
+ * commands by their fingerprint (the plaintext never reaches D1), and
+ * machines carry no token hashes. Re-importing therefore recreates HTTP jobs
+ * but never restores header values or bodies — they must be re-supplied.
+ */
+export async function buildRegistryExport(
+	db: D1Database,
+	exportedAt: Date = new Date()
+): Promise<RegistryExport> {
+	const [jobs, machines] = await Promise.all([listJobsRaw(db), listMachines(db)]);
+	return {
+		version: REGISTRY_EXPORT_VERSION,
+		exportedAt: exportedAt.toISOString(),
+		jobs: jobs.map((j) => ({
+			id: j.id,
+			name: j.name,
+			target: j.target,
+			machineId: j.machineId,
+			machineName: j.machineName,
+			source: j.source,
+			nativeId: j.nativeId,
+			cronExpr: j.cronExpr,
+			timezone: j.timezone,
+			enabled: j.enabled,
+			tags: j.tags,
+			lastRunAt: j.lastRunAt,
+			nextRunAt: j.nextRunAt,
+			lastStatus: j.lastStatus,
+			createdAt: j.createdAt,
+			updatedAt: j.updatedAt,
+			commandFingerprint: j.commandFingerprint,
+			url: j.target === 'http' ? j.url : null,
+			timeoutMs: j.timeoutMs,
+			expectBodyPrefix: j.expectBodyPrefix,
+			method: j.method,
+			expectedStatus: j.expectedStatus,
+			bodySet: j.bodySet,
+			headerNames: Object.keys(j.headers)
+		})),
+		machines: machines.map((m) => ({
+			id: m.id,
+			name: m.name,
+			os: m.os,
+			cliVersion: m.cliVersion,
+			lastSeenAt: m.lastSeenAt,
+			createdAt: m.createdAt
+		}))
+	};
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
-	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import { dateTimeAttr, formatDateTime, formatDurationMs } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -30,6 +30,7 @@
 						<th scope="col">Job</th>
 						<th scope="col">Started</th>
 						<th scope="col">Exit</th>
+						<th scope="col">Duration</th>
 						<th scope="col">Trigger</th>
 					</tr>
 				</thead>
@@ -49,6 +50,7 @@
 									</span>
 								{:else}—{/if}
 							</td>
+							<td class="mono">{formatDurationMs(run.durationMs)}</td>
 							<td>{run.trigger}</td>
 						</tr>
 					{/each}

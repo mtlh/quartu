@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -77,6 +77,15 @@
 		<dd>{job.machineName ?? '— (cloud)'}</dd>
 		<dt>Last status</dt>
 		<dd>{job.lastStatus ?? 'unknown'}</dd>
+		{#if data.stats}
+			<dt>Runs (last {data.stats.windowDays} days)</dt>
+			<dd>
+				{data.stats.runCount} · {formatPercent(data.stats.successRate)} success · avg
+				{formatDurationMs(data.stats.avgDurationMs)} · max {formatDurationMs(
+					data.stats.maxDurationMs
+				)}
+			</dd>
+		{/if}
 		<dt>Last run</dt>
 		<dd>
 			<time datetime={dateTimeAttr(job.lastRunAt)}>{formatDateTime(job.lastRunAt)}</time>
@@ -132,6 +141,7 @@
 						<th scope="col">Started</th>
 						<th scope="col">Trigger</th>
 						<th scope="col">Exit</th>
+						<th scope="col">Duration</th>
 						<th scope="col">Output</th>
 					</tr>
 				</thead>
@@ -143,6 +153,7 @@
 							</td>
 							<td>{run.trigger}</td>
 							<td>{run.exitCode ?? '—'}</td>
+							<td class="mono">{formatDurationMs(run.durationMs)}</td>
 							<td>
 								{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
 								{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
