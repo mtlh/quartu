@@ -1,0 +1,7 @@
+dist/
+node_modules/
+*.tgz
+coverage/
+.svelte-kit/
+.wrangler/
+.cloudflare/

@@ -1,0 +1,177 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import pc from 'picocolors';
+import { QuartuApiError, QuartuClient } from './client.js';
+import {
+	defaultUserConfigDir,
+	defaultUserConfigPath,
+	loadMachineConfig,
+	type MachineConfig
+} from './config.js';
+import { tryLoadState } from './state.js';
+
+const execFileAsync = promisify(execFile);
+
+export type DoctorStatus = 'pass' | 'warn' | 'fail';
+
+export interface DoctorCheck {
+	name: string;
+	status: DoctorStatus;
+	detail: string;
+}
+
+export interface DoctorResult {
+	ok: boolean;
+	configPath: string;
+	serverUrl: string | null;
+	machineName: string | null;
+	checks: DoctorCheck[];
+}
+
+function nodeOk(version: string): boolean {
+	const m = version.match(/^(\d+)\.(\d+)\.(\d+)/);
+	if (!m) return false;
+	const major = Number(m[1]);
+	const minor = Number(m[2]);
+	if (major > 22) return true;
+	if (major === 22) return minor >= 12;
+	return false;
+}
+
+function displayConfigPath(explicitPath?: string): string {
+	const def = defaultUserConfigPath();
+	if (!explicitPath) return def;
+	const p = resolve(explicitPath);
+	if (!existsSync(p)) return p;
+	try {
+		const raw = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+		return 'serverUrl' in raw ? p : def;
+	} catch {
+		return p;
+	}
+}
+
+export async function runDoctor(opts: { configPath?: string } = {}): Promise<DoctorResult> {
+	const checks: DoctorCheck[] = [];
+	const configPath = displayConfigPath(opts.configPath);
+
+	const nv = process.versions.node;
+	checks.push({
+		name: 'Node.js',
+		status: nodeOk(nv) ? 'pass' : 'fail',
+		detail: `v${nv} (requires >=22.12)`
+	});
+
+	let config: MachineConfig | null = null;
+	try {
+		config = loadMachineConfig(opts.configPath);
+		checks.push({
+			name: 'Machine config',
+			status: 'pass',
+			detail: `${config.machineName} @ ${config.serverUrl}`
+		});
+	} catch (e) {
+		checks.push({
+			name: 'Machine config',
+			status: 'fail',
+			detail: e instanceof Error ? e.message : String(e)
+		});
+	}
+
+	if (process.platform === 'win32') {
+		try {
+			await execFileAsync('schtasks', ['/query', '/fo', 'CSV'], {
+				encoding: 'utf8',
+				timeout: 15_000,
+				maxBuffer: 4 * 1024 * 1024
+			});
+			checks.push({ name: 'schtasks', status: 'pass', detail: 'reachable' });
+		} catch (e) {
+			checks.push({
+				name: 'schtasks',
+				status: 'fail',
+				detail: e instanceof Error ? e.message : String(e)
+			});
+		}
+	} else {
+		checks.push({ name: 'schtasks', status: 'warn', detail: 'not on Windows — scan unavailable' });
+	}
+
+	if (config) {
+		const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+		try {
+			const me = await client.me();
+			checks.push({
+				name: 'Server /api/v1/me',
+				status: 'pass',
+				detail: me.machine
+					? `token for machine "${me.machine.name}"`
+					: 'reachable (no machine bound yet)'
+			});
+		} catch (e) {
+			const msg =
+				e instanceof QuartuApiError
+					? `HTTP ${e.status || 'network'}: ${e.message}`
+					: e instanceof Error
+						? e.message
+						: String(e);
+			checks.push({ name: 'Server /api/v1/me', status: 'fail', detail: msg });
+		}
+	} else {
+		checks.push({ name: 'Server /api/v1/me', status: 'fail', detail: 'skipped — no valid config' });
+	}
+
+	const statePath = join(defaultUserConfigDir(), 'state.json');
+	const state = tryLoadState(statePath);
+	if (state?.syncedAt) {
+		checks.push({
+			name: 'Last sync',
+			status: 'pass',
+			detail: `${state.syncedAt} (${Object.keys(state.jobs).length} jobs)`
+		});
+	} else {
+		checks.push({
+			name: 'Last sync',
+			status: 'warn',
+			detail: 'no sync state yet — run `quartu sync`'
+		});
+	}
+
+	const ok = checks.every((c) => c.status !== 'fail');
+	return {
+		ok,
+		configPath,
+		serverUrl: config?.serverUrl ?? null,
+		machineName: config?.machineName ?? null,
+		checks
+	};
+}
+
+/** Exit code: 2 on config failure, 1 on other failures (incl. server), 0 ok. */
+export function doctorExitCode(result: DoctorResult): number {
+	const configCheck = result.checks.find((c) => c.name === 'Machine config');
+	if (configCheck?.status === 'fail') return 2;
+	if (result.checks.some((c) => c.status === 'fail')) return 1;
+	return 0;
+}
+
+export function formatDoctor(result: DoctorResult): string {
+	const lines: string[] = [];
+	lines.push(pc.bold('Quartu doctor'));
+	lines.push(`Config: ${result.configPath}`);
+	for (const c of result.checks) {
+		const mark =
+			c.status === 'pass'
+				? pc.green('PASS')
+				: c.status === 'warn'
+					? pc.yellow('WARN')
+					: pc.red('FAIL');
+		lines.push(`  [${mark}] ${c.name.padEnd(18)} ${c.detail}`);
+	}
+	lines.push(
+		result.ok ? pc.green('All critical checks passed.') : pc.red('Some checks failed — see above.')
+	);
+	return lines.join('\n');
+}

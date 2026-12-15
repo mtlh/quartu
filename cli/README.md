@@ -1,0 +1,124 @@
+# @mtlh/quartu
+
+Quartu CLI — discover local cron jobs (Windows Task Scheduler in v1) and sync them to your
+[Quartu](https://example.invalid) registry. Registry-first: the CLI discovers and reports;
+the web app views/edits definitions. It never executes server-pushed commands.
+
+## Quick start
+
+```bash
+npx @mtlh/quartu init --server https://quartu.example.com --token <machine-token> --name my-pc --from task-scheduler
+npx @mtlh/quartu doctor
+npx @mtlh/quartu scan
+npx @mtlh/quartu sync
+npx @mtlh/quartu list
+```
+
+Or install globally: `npm i -g @mtlh/quartu`, then use `quartu`.
+
+Machine identity + token live in `%USERPROFILE%\.quartu\config.json` on Windows
+(`~/.quartu/config.json` elsewhere; `$XDG_CONFIG_HOME/quartu/config.json` if set).
+Sync state (last snapshot) lives next to it as `state.json`. A project may also carry an
+optional `.quartu.json`:
+
+```json
+{
+	"jobs": [
+		{
+			"id": "nightly-backup",
+			"name": "Nightly backup",
+			"cron": "0 3 * * *",
+			"cmd": "backup.cmd",
+			"cwd": "C:\\jobs",
+			"env": { "MODE": "prod" }
+		}
+	]
+}
+```
+
+Config precedence for `-c/--config`: explicit file > project `.quartu.json` (walked up from
+the cwd) > user machine config. Machine identity/token are only read from the user config
+(unless `-c` points directly at a machine config file).
+
+`${QUARTU_*}` references (allowlist: `QUARTU_` prefix only) in config values, and in a
+project job's `cwd`/`env` values at run time, are expanded locally. Secret values never
+leave the machine — only the references are synced.
+
+## Commands
+
+| Command                                                                                                | Description                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quartu init [--server <url> --token <t> --name <n>] [--from task-scheduler] [--force] [--out <path>]` | Write machine config, print a doctor summary; `--from task-scheduler` also scans. Interactive prompts only on a TTY when flags are missing; non-TTY requires the flags.                                          |
+| `quartu doctor`                                                                                        | One-screen verdict: Node version, config validity, `schtasks` reachability, server reachable with token (`GET /api/v1/me`), last sync.                                                                           |
+| `quartu scan [--dry-run]`                                                                              | List **opt-in** Windows Task Scheduler tasks (read-only): only tasks under the `\Quartu\` folder are imported — create a task there manually or via `install`; everything else on the machine is ignored. Trigger→cron mapping is best-effort: daily/weekly/monthly map to cron expressions; other triggers import as non-cron with the native schedule preserved verbatim. |
+| `quartu sync [--dry-run]`                                                                              | Heartbeat, then push the snapshot via `POST /api/v1/sync`: opt-in `\Quartu\` tasks plus jobs defined in a project `.quartu.json` (unless an installed wrapper already covers them). `--dry-run` shows added/changed/removed vs the last snapshot without calling the server. Saves local state on success. |
+| `quartu import-cloudflare [paths...] [--dry-run]`                                                      | Scan paths (default cwd, recursively) for `wrangler.toml`/`wrangler.json`/`wrangler.jsonc` and sync their Cron Triggers via `POST /api/v1/cloud/sync`. `--dry-run` lists jobs without calling the server.                |
+| `quartu list [--local]`                                                                                | Local view (project jobs + last sync snapshot). Works offline.                                                                                                                                                   |
+| `quartu run <id> [--timeout <ms>] [--trigger manual\|scheduled]`                                      | Execute a job (by nativeId or project id) locally, capture stdout/stderr (capture capped at ~256KB/stream in memory, reported truncated to 8000 chars each), report via `POST /api/v1/runs`. Default timeout 10 minutes; on timeout the whole process tree is killed. `install` passes `--trigger scheduled`. |
+| `quartu install <id> [--cron <expr>] [--name <label>] [--dry-run]`                                     | Create/replace a native `\Quartu\<id>` Task Scheduler entry (`schtasks /create /f`) that invokes `quartu run <id>` on the job's (or overridden) schedule, so it executes unattended. Windows only. Re-installing overwrites the Quartu task. |
+| `quartu uninstall <id> [--dry-run]`                                                                    | Delete only the `\Quartu\<id>` entry created by `install`. It **never** touches imported/native tasks (e.g. `\Microsoft\...`) — sanitization strips path separators so the target cannot escape the `\Quartu\` namespace. |
+| `quartu prune [--dry-run]`                                                                             | Remove stale entries — snapshot jobs no longer present in Task Scheduler — from the local snapshot only. (Server-side prune happens via the next `sync` diff.)                                                   |
+
+## Install schedules (cron subset)
+
+`install` resolves the job from project `.quartu.json` first, then the last-sync snapshot;
+`--cron` overrides its expression. Only this 5-field subset maps to `schtasks`:
+
+| Cron | schtasks |
+|---|---|
+| `* * * * *` | `/sc MINUTE /mo 1` |
+| `*/N * * * *` | `/sc MINUTE /mo N` |
+| `M H * * *` | `/sc DAILY /st HH:MM` |
+| `M H * * DOW` (numeric 0–7, comma list; 0 and 7 are Sunday) | `/sc WEEKLY /d MON,TUE,… /st HH:MM` |
+| `M H D * *` (numeric day-of-month list) | `/sc MONTHLY /d D,… /st HH:MM` |
+
+Anything else — ranges, steps in hour/dom/dow, a restricted month field, dom **and** dow both
+restricted, or day/month names — is refused with exit 2. Create such a task natively if needed,
+then run `quartu sync` to import it. `--dry-run` prints the exact `schtasks` command without
+running it. `--name <label>` overrides the task-name segment under `\Quartu\` (default: the job
+id, sanitized, with a warning on stderr if sanitization changed it); uninstall by that segment.
+
+## Cloudflare crons
+
+`quartu import-cloudflare [paths...]` walks the given paths (skipping `node_modules`, `.git`,
+`dist`, `.svelte-kit`, `.wrangler`) for wrangler configs and reads `triggers.crons`
+(JSON/JSONC comments and trailing commas tolerated; TOML `[triggers] crons = [...]` multiline
+arrays supported). Each cron becomes one cloud job — `nativeId` is `<worker>:<cron>` (worker =
+top-level `name`, else the directory basename), `timezone: "UTC"`, `target: "cloud"`,
+`source: "cloudflare"` — pushed via `POST /api/v1/cloud/sync` with your machine token.
+
+Note the server upserts by `(source, nativeId)` and **prunes Cloudflare jobs no longer
+reported**, so run it from a tree containing all the wrangler configs you want kept.
+`--dry-run` (no machine config needed) prints what would be synced.
+
+## Global flags
+
+- `-c, --config <path>` — config file path.
+- `--json` — stdout carries **only** JSON; progress/warnings go to stderr.
+- `--quiet` — suppress tables/progress, keep errors.
+
+## Exit codes
+
+| Code | Meaning                                                                                   |
+| ---- | ----------------------------------------------------------------------------------------- |
+| `0`  | Success                                                                                   |
+| `1`  | A run/check failed (job exit non-zero, server check failed, schtasks create/delete failed — including `uninstall` of a task that does not exist) |
+| `2`  | Config/tool error (missing/invalid config, doctor config failure, unknown job, bad flags) |
+
+## Security notes
+
+- All `/api/v1` calls use `Authorization: Bearer <machine-token>`. Tokens authorize reporting
+  and definition sync for that machine only — commands are never pushed-and-executed remotely.
+- Run output is stored truncated; redacting secrets in output is your job — prefer
+  `${QUARTU_*}` env references over literals.
+- Windows only for scan/install in v1.
+
+## Development
+
+```bash
+npm install
+npm run dev -- --help   # tsx src/cli.ts
+npm run build           # tsup -> dist/cli.js
+npm test                # vitest
+npm run typecheck
+```

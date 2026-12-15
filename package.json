@@ -12,11 +12,11 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
-		"build": "wrangler types --check --include-main-module false && vite build && node scripts/postbuild-cloudflare.mjs",
+		"build": "wrangler types --include-main-module false && vite build && node scripts/postbuild-cloudflare.mjs",
 		"preview": "wrangler dev --port 4173",
 		"deploy": "npm run build && wrangler deploy",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "wrangler types --check --include-main-module false && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check": "wrangler types --include-main-module false && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",

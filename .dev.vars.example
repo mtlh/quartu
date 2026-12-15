@@ -1,0 +1,12 @@
+# Local development only (copy to .dev.vars, which is gitignored).
+# Allows serving pages without GitHub sign-in. NEVER set in production:
+# a DB-bound deployment with no GitHub OAuth configured refuses to serve pages.
+QUARTU_ALLOW_OPEN=1
+
+# GitHub OAuth (required in production). Create an OAuth App at
+# https://github.com/settings/developers with callback
+# http://localhost:5173/auth/github/callback for local dev, or
+# https://<your-worker>/auth/github/callback in production.
+# QUARTU_GITHUB_CLIENT_ID=
+# QUARTU_GITHUB_CLIENT_SECRET=
+# QUARTU_ALLOWED_GITHUB_USERS=mtlh
