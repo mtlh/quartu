@@ -993,6 +993,15 @@ async function main(): Promise<void> {
 						`  ${j.target === 'http' ? 'URL' : 'Command'}: ${j.url ?? (j.commandFingerprint ? `withheld on ${j.machineName ?? 'your machine'} · sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld — local only')}\n`
 					);
 					if (j.nativeId) process.stdout.write(`  Native ID: ${j.nativeId}\n`);
+					if (j.target === 'http') {
+						process.stdout.write(`  Timeout: ${j.timeoutMs / 1000}s\n`);
+						const headerNames = Object.keys(j.headers ?? {});
+						// Defensive redaction: server already masks values; never print them.
+						if (headerNames.length > 0)
+							process.stdout.write(`  Headers: ${headerNames.map((h) => `${h}: •••`).join(', ')}\n`);
+						if (j.expectBodyPrefix)
+							process.stdout.write(`  Expect body prefix: ${j.expectBodyPrefix}\n`);
+					}
 					process.stdout.write(`  Machine: ${j.machineName ?? '— (cloud)'}\n`);
 					process.stdout.write(`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`);
 					process.stdout.write(`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`);
@@ -1149,20 +1158,34 @@ async function main(): Promise<void> {
 
 	// ---------- add-http (web cron job) ----------
 	const addHttpCmd = new Command('add-http')
-		.description('Create an HTTP (web) cron job in the registry — the CLI twin of the web /cloud form; fired by the quartu-cron Worker')
+		.description('Create/upsert an HTTP (web) cron job in the registry by name — CLI twin of the web /cloud form; fired by the quartu-cron Worker')
 		.alias('create-http')
-		.argument('<name>', 'job name')
+		.argument('<name>', 'job name (same-name jobs are updated in place, never duplicated)')
 		.requiredOption('--url <url>', 'http(s) URL to GET on schedule')
 		.requiredOption('--cron <expr>', '5-field cron expression')
 		.option('--timezone <tz>', 'IANA timezone (default UTC)')
+		.option('--header <name:value>', 'request header, repeatable; ${QUARTU_*} in values is env-expanded locally (https URLs only)', (v: string, prev: string[] = []) => [...prev, v])
+		.option('--timeout <seconds>', 'per-run fetch timeout in seconds, 1–300 (default 60)')
+		.option('--expect-body-prefix <text>', 'run fails unless the trimmed response body starts with this text')
+		.option('--if-not-exists', 'if a job with this name exists, return it unchanged instead of updating')
 		.option('--disabled', 'create disabled (web form creates enabled)');
 	addCommon(addHttpCmd);
 	addHttpCmd.action(async (name: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { url: string; cron: string; timezone?: string; disabled?: boolean };
+		const local = cmd.opts() as {
+			url: string;
+			cron: string;
+			timezone?: string;
+			header?: string[];
+			timeout?: string;
+			expectBodyPrefix?: string;
+			ifNotExists?: boolean;
+			disabled?: boolean;
+		};
 		try {
 			const { ConfigError } = await import('./config.js');
 			const { isValidCron, isValidTimeZone } = await import('./cron.js');
+			const { parseHeaderFlags } = await import('./client.js');
 			if (!isValidCron(local.cron)) throw new ConfigError(`Invalid cron expression: ${local.cron}`);
 			const timezone = local.timezone ?? 'UTC';
 			if (!isValidTimeZone(timezone)) throw new ConfigError(`Unknown timezone: ${timezone}`);
@@ -1173,18 +1196,37 @@ async function main(): Promise<void> {
 			} catch {
 				throw new ConfigError('Enter a valid http(s) URL.');
 			}
+			const headers = parseHeaderFlags(local.header ?? []);
+			if (Object.keys(headers).length > 0 && url.protocol !== 'https:') {
+				throw new ConfigError('Jobs with headers require an https:// URL (header values may be secrets).');
+			}
+			let timeoutSeconds: number | undefined;
+			if (local.timeout !== undefined) {
+				timeoutSeconds = Number(local.timeout);
+				if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 300) {
+					throw new ConfigError(`Invalid --timeout value: ${local.timeout} (expected 1–300 seconds)`);
+				}
+			}
 			const client = await registryClient(opts);
-			const { job } = await client.createHttpJob({
+			const { job, created } = await client.createHttpJob({
 				name,
 				url: url.toString(),
 				cronExpr: local.cron,
 				timezone,
+				headers,
+				...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+				...(local.expectBodyPrefix !== undefined ? { expectBodyPrefix: local.expectBodyPrefix } : {}),
+				ifNotExists: local.ifNotExists === true,
 				enabled: local.disabled !== true
 			});
 			if (opts.json) {
-				printJson({ ok: true, job });
+				printJson({ ok: true, created, job });
 			} else if (!opts.quiet) {
-				process.stdout.write(`Created HTTP job ${job.name} (${job.cronExpr} ${job.timezone} → ${job.url}) id ${job.id}\n`);
+				const headerNote =
+					Object.keys(headers).length > 0 ? ` headers:[${Object.keys(headers).join(',')}]` : '';
+				process.stdout.write(
+					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote} id ${job.id}\n`
+				);
 			}
 		} catch (e) {
 			fail(opts, e);

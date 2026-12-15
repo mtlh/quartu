@@ -19,6 +19,7 @@ See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rul
 
 - ✅ Phases 0–4: D1 schema + token auth + `/api/v1` sync API, dashboard (overview / local / cloud / runs / settings), CLI `init`/`doctor`/`scan`/`sync`/`list`/`run`/`install`/`uninstall`/`import-cloudflare`/`prune`, HTTP jobs executed by the `quartu-cron` Worker every minute, optional failure webhook (`QUARTU_ALERT_WEBHOOK_URL` secret)
 - ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/server/db.ts`)
+- ✅ HTTP job options (migration `0004`, apply before deploying the Worker/web): per-job request **headers** (stored in D1, redacted on every read path, https-only), per-job fetch **timeout** (default 60s), optional **expected body prefix** for body-aware success, and idempotent **upsert-by-name** `add-http` (`--if-not-exists` to leave existing jobs untouched) for scripted setup/migrations
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 
 ## Web app
@@ -122,7 +123,8 @@ npx pulse audit                      # web + CLI vs baseline (needs Chrome)
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
 token can only sync/report for its own machine (plus single-owner registry reads and HTTP-job
-management); local sync is metadata-only —
+management); HTTP-job header values are stored in D1 (the cron Worker must send them) but are
+redacted on every API/UI/CLI read path and header-bearing jobs require https; local sync is metadata-only —
 job commands (only a SHA-256 fingerprint is uploaded) and run output never
 leave your machine, so the registry knows names/schedules/status but not what
 your jobs actually run; job commands are never pushed and executed remotely;

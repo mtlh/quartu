@@ -19,10 +19,39 @@ interface DueJob {
 	url: string;
 	cron_expr: string;
 	timezone: string;
+	/** Stored JSON object of header name→value (values may be secrets; never logged). */
+	headers: string | null;
+	timeout_ms: number | null;
+	expect_body_prefix: string | null;
 }
 
-const FETCH_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
+const MIN_TIMEOUT_MS = 1_000;
+const MAX_TIMEOUT_MS = 300_000;
 const BODY_SNIPPET = 2000;
+
+function jobTimeoutMs(job: DueJob): number {
+	const ms = typeof job.timeout_ms === 'number' ? job.timeout_ms : DEFAULT_TIMEOUT_MS;
+	return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, ms));
+}
+
+function jobHeaders(job: DueJob): Record<string, string> {
+	if (!job.headers) return {};
+	try {
+		const parsed: unknown = JSON.parse(job.headers);
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+		const out: Record<string, string> = {};
+		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+			if (typeof v === 'string') out[k] = v;
+		}
+		return out;
+	} catch {
+		console.error(
+			`quartu-cron: job ${job.name} (${job.id}) has invalid stored headers; sending none`
+		);
+		return {};
+	}
+}
 
 async function alert(env: Env, payload: Record<string, unknown>): Promise<void> {
 	const url = env.QUARTU_ALERT_WEBHOOK_URL;
@@ -68,12 +97,20 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 		const res = await fetch(job.url, {
 			method: 'GET',
 			redirect: 'follow',
-			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+			headers: jobHeaders(job),
+			signal: AbortSignal.timeout(jobTimeoutMs(job))
 		});
 		exitCode = res.status >= 200 && res.status < 400 ? 0 : 1;
 		const body = await readBodyCapped(res, BODY_SNIPPET);
 		stdout = `HTTP ${res.status} ${job.url}` + (body ? `\n${body}` : '');
 		if (exitCode !== 0) stderr = `HTTP ${res.status}`;
+		// Body-aware success: an expected prefix distinguishes "progressed"
+		// (200 with progress text) from a batch actually completing.
+		const expected = (job.expect_body_prefix ?? '').trim();
+		if (exitCode === 0 && expected && !body.trimStart().startsWith(expected)) {
+			exitCode = 1;
+			stderr = `expected body to start with ${JSON.stringify(expected)}`;
+		}
 	} catch (err) {
 		stderr = err instanceof Error ? err.message : String(err);
 	}
@@ -117,7 +154,7 @@ async function runDue(env: Env): Promise<void> {
 	const now = new Date();
 	now.setUTCSeconds(0, 0);
 	const res = await env.DB.prepare(
-		`SELECT id, name, url, cron_expr, timezone FROM jobs
+		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix FROM jobs
 		 WHERE enabled = 1 AND target = 'http' AND url IS NOT NULL AND cron_expr IS NOT NULL`
 	).all<DueJob>();
 	for (const job of res.results ?? []) {

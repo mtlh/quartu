@@ -20,6 +20,9 @@ interface JobRow {
 	command: string;
 	command_fingerprint: string | null;
 	url: string | null;
+	headers: string | null;
+	timeout_ms: number | null;
+	expect_body_prefix: string | null;
 	cwd: string | null;
 	native_schedule: string | null;
 	enabled: number;
@@ -31,7 +34,33 @@ interface JobRow {
 	updated_at: string;
 }
 
-function rowToJob(r: JobRow): Job {
+export const HTTP_TIMEOUT_DEFAULT_MS = 60_000;
+export const HTTP_TIMEOUT_MIN_MS = 1_000;
+export const HTTP_TIMEOUT_MAX_MS = 300_000;
+const REDACTED = '•••';
+
+/** Parse the stored headers JSON; malformed/absent becomes {}. Internal only. */
+export function parseJobHeaders(raw: string | null | undefined): Record<string, string> {
+	if (!raw) return {};
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+		const out: Record<string, string> = {};
+		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+			if (typeof v === 'string') out[k] = v;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Map a DB row to the API/UI Job shape. Header VALUES are redacted by
+ * default (every read path); pass { redactHeaders: false } only for
+ * internal patch-merge use — never return that shape to a client.
+ */
+function rowToJob(r: JobRow, opts: { redactHeaders?: boolean } = {}): Job {
 	let tags: string[] = [];
 	try {
 		const parsed: unknown = JSON.parse(r.tags);
@@ -39,6 +68,11 @@ function rowToJob(r: JobRow): Job {
 	} catch {
 		tags = [];
 	}
+	const rawHeaders = parseJobHeaders(r.headers);
+	const headers =
+		opts.redactHeaders === false
+			? rawHeaders
+			: Object.fromEntries(Object.keys(rawHeaders).map((k) => [k, REDACTED]));
 	return {
 		id: r.id,
 		name: r.name,
@@ -52,6 +86,12 @@ function rowToJob(r: JobRow): Job {
 		command: r.command,
 		commandFingerprint: r.command_fingerprint ?? null,
 		url: r.url,
+		headers,
+		timeoutMs:
+			typeof r.timeout_ms === 'number' && r.timeout_ms >= HTTP_TIMEOUT_MIN_MS
+				? Math.min(r.timeout_ms, HTTP_TIMEOUT_MAX_MS)
+				: HTTP_TIMEOUT_DEFAULT_MS,
+		expectBodyPrefix: r.expect_body_prefix ?? null,
 		cwd: r.cwd,
 		nativeSchedule: r.native_schedule,
 		enabled: r.enabled === 1,
@@ -113,7 +153,7 @@ export async function loadDashboard(
 			runsPromise,
 			machinesPromise
 		]);
-		const jobs = (jobsRes.results ?? []).map(rowToJob);
+		const jobs = (jobsRes.results ?? []).map((r) => rowToJob(r));
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
 		const runs: Run[] = (runsRes.results ?? []).map((r) => ({
@@ -194,7 +234,7 @@ async function listJobsRaw(db: D1Database, targets?: string[]): Promise<Job[]> {
 				.bind(...targets)
 				.all<JobRow>()
 		: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
-	return (res.results ?? []).map(rowToJob);
+	return (res.results ?? []).map((r) => rowToJob(r));
 }
 
 export async function getJob(db: D1Database, id: string): Promise<Job | null> {
@@ -253,6 +293,12 @@ export interface HttpJobInput {
 	cronExpr: string;
 	timezone?: string;
 	enabled?: boolean;
+	headers?: Record<string, string>;
+	timeoutMs?: number;
+	timeoutSeconds?: number;
+	expectBodyPrefix?: string | null;
+	/** Idempotency for scripted setup: a same-name HTTP job is found, not duplicated. */
+	ifNotExists?: boolean;
 }
 
 export interface ValidatedHttpJob {
@@ -260,17 +306,79 @@ export interface ValidatedHttpJob {
 	url: string;
 	cronExpr: string;
 	timezone: string;
+	headers: Record<string, string>;
+	timeoutMs: number;
+	expectBodyPrefix: string | null;
+}
+
+const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+export const MAX_HTTP_HEADERS = 20;
+
+function validateHeaders(raw: unknown): { headers: Record<string, string> } | { error: string } {
+	if (raw === undefined || raw === null) return { headers: {} };
+	if (typeof raw !== 'object' || Array.isArray(raw)) {
+		return { error: 'headers must be an object of name: value pairs.' };
+	}
+	const entries = Object.entries(raw as Record<string, unknown>);
+	if (entries.length > MAX_HTTP_HEADERS) {
+		return { error: `At most ${MAX_HTTP_HEADERS} headers are allowed.` };
+	}
+	const out: Record<string, string> = {};
+	for (const [name, value] of entries) {
+		if (!HTTP_HEADER_NAME.test(name)) return { error: `Invalid header name: ${name}` };
+		if (typeof value !== 'string') return { error: `Header ${name} value must be a string.` };
+		if (/[\r\n]/.test(value)) return { error: `Header ${name} value contains newlines.` };
+		if (value.length > 2048) return { error: `Header ${name} value is too long (max 2048 chars).` };
+		out[name] = value;
+	}
+	return { headers: out };
+}
+
+function validateTimeoutMs(input: {
+	timeoutMs?: unknown;
+	timeoutSeconds?: unknown;
+}): { timeoutMs: number } | { error: string } {
+	let ms: number | undefined;
+	if (typeof input.timeoutMs === 'number') ms = input.timeoutMs;
+	else if (input.timeoutMs !== undefined) return { error: 'timeoutMs must be a number.' };
+	if (typeof input.timeoutSeconds === 'number') ms = Math.round(input.timeoutSeconds * 1000);
+	else if (input.timeoutSeconds !== undefined)
+		return { error: 'timeout (seconds) must be a number.' };
+	if (ms === undefined) return { timeoutMs: HTTP_TIMEOUT_DEFAULT_MS };
+	if (!Number.isInteger(ms) || ms < HTTP_TIMEOUT_MIN_MS || ms > HTTP_TIMEOUT_MAX_MS) {
+		return {
+			error: `Timeout must be between ${HTTP_TIMEOUT_MIN_MS / 1000} and ${HTTP_TIMEOUT_MAX_MS / 1000} seconds.`
+		};
+	}
+	return { timeoutMs: ms };
+}
+
+function validateExpectBodyPrefix(
+	raw: unknown
+): { expectBodyPrefix: string | null } | { error: string } {
+	if (raw === undefined || raw === null) return { expectBodyPrefix: null };
+	if (typeof raw !== 'string') return { error: 'expectBodyPrefix must be a string.' };
+	const v = raw.trim();
+	if (!v) return { expectBodyPrefix: null };
+	if (v.length > 200) return { error: 'expectBodyPrefix is too long (max 200 chars).' };
+	if (/[\r\n]/.test(v)) return { error: 'expectBodyPrefix must be a single line.' };
+	return { expectBodyPrefix: v };
 }
 
 /**
  * Validate/normalise HTTP-job fields exactly as the web /cloud form does.
  * Returns an error string, or the normalised fields on success.
+ * Header-bearing jobs must use https:// (values may be secrets).
  */
 export function validateHttpJob(input: {
 	name?: unknown;
 	url?: unknown;
 	cronExpr?: unknown;
 	timezone?: unknown;
+	headers?: unknown;
+	timeoutMs?: unknown;
+	timeoutSeconds?: unknown;
+	expectBodyPrefix?: unknown;
 }): ValidatedHttpJob | { error: string } {
 	const name = String(input.name ?? '')
 		.trim()
@@ -286,6 +394,18 @@ export function validateHttpJob(input: {
 	} catch {
 		return { error: 'Enter a valid http(s) URL.' };
 	}
+	const headersResult = validateHeaders(input.headers);
+	if ('error' in headersResult) return headersResult;
+	const { headers } = headersResult;
+	if (Object.keys(headers).length > 0 && url.protocol !== 'https:') {
+		return { error: 'Jobs with headers require an https:// URL (header values may be secrets).' };
+	}
+	const timeoutResult = validateTimeoutMs(input);
+	if ('error' in timeoutResult) return timeoutResult;
+	const { timeoutMs } = timeoutResult;
+	const prefixResult = validateExpectBodyPrefix(input.expectBodyPrefix);
+	if ('error' in prefixResult) return prefixResult;
+	const { expectBodyPrefix } = prefixResult;
 	if (!isValidCron(cronExpr)) {
 		return { error: `Invalid cron expression: ${cronExpr}` };
 	}
@@ -294,20 +414,80 @@ export function validateHttpJob(input: {
 	} catch {
 		return { error: `Unknown timezone: ${timezone}` };
 	}
-	return { name, url: url.toString(), cronExpr, timezone };
+	return {
+		name,
+		url: url.toString(),
+		cronExpr,
+		timezone,
+		headers,
+		timeoutMs,
+		expectBodyPrefix
+	};
 }
 
-export async function createHttpJob(db: D1Database, input: HttpJobInput): Promise<Job> {
+export interface CreateHttpJobResult {
+	job: Job;
+	created: boolean;
+}
+
+/**
+ * Create an HTTP job — or, for scripted setup, UPSERT by name: an existing
+ * manual HTTP job with the same name is updated in place (id stable, runs
+ * preserved) instead of duplicated. With `ifNotExists`, an existing job is
+ * returned untouched. `created` distinguishes the two for callers.
+ */
+export async function createHttpJob(
+	db: D1Database,
+	input: HttpJobInput
+): Promise<CreateHttpJobResult> {
 	const v = validateHttpJob(input);
 	if ('error' in v) throw new Error(v.error);
 	const enabled = input.enabled !== false;
 	const now = new Date().toISOString();
+	const next = enabled ? nextRun(v.cronExpr, v.timezone) : null;
+	const headersJson = JSON.stringify(v.headers);
+
+	const existing = await db
+		.prepare(
+			"SELECT id FROM jobs WHERE target = 'http' AND source = 'manual' AND name = ? ORDER BY created_at ASC LIMIT 1"
+		)
+		.bind(v.name)
+		.first<{ id: string }>();
+	if (existing) {
+		if (input.ifNotExists) {
+			const job = await getJob(db, existing.id);
+			if (!job) throw new Error('failed to load HTTP job');
+			return { job, created: false };
+		}
+		await db
+			.prepare(
+				`UPDATE jobs SET url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
+				 expect_body_prefix = ?, enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
+			)
+			.bind(
+				v.url,
+				v.cronExpr,
+				v.timezone,
+				headersJson,
+				v.timeoutMs,
+				v.expectBodyPrefix,
+				enabled ? 1 : 0,
+				next,
+				now,
+				existing.id
+			)
+			.run();
+		const job = await getJob(db, existing.id);
+		if (!job) throw new Error('failed to load HTTP job');
+		return { job, created: false };
+	}
+
 	const id = crypto.randomUUID();
 	await db
 		.prepare(
 			`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-			 command, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-			 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
+			 command, url, headers, timeout_ms, expect_body_prefix, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+			 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, ?, ?, ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
 		)
 		.bind(
 			id,
@@ -315,15 +495,18 @@ export async function createHttpJob(db: D1Database, input: HttpJobInput): Promis
 			v.cronExpr,
 			v.timezone,
 			v.url,
+			headersJson,
+			v.timeoutMs,
+			v.expectBodyPrefix,
 			enabled ? 1 : 0,
-			enabled ? nextRun(v.cronExpr, v.timezone) : null,
+			next,
 			now,
 			now
 		)
 		.run();
 	const job = await getJob(db, id);
 	if (!job) throw new Error('failed to create HTTP job');
-	return job;
+	return { job, created: true };
 }
 
 export interface PatchJobInput {
@@ -332,6 +515,10 @@ export interface PatchJobInput {
 	url?: string;
 	cronExpr?: string;
 	timezone?: string;
+	headers?: Record<string, string>;
+	timeoutMs?: number;
+	timeoutSeconds?: number;
+	expectBodyPrefix?: string | null;
 }
 
 /**
@@ -339,20 +526,33 @@ export interface PatchJobInput {
  * Editable definition fields (name/url/cron/timezone) are HTTP-only, mirroring
  * the web: local/cloud rows are owned by their sync/import source.
  */
+/** Raw job (unredacted headers) for internal patch merges — never exposed. */
+async function getJobRaw(db: D1Database, id: string): Promise<Job | null> {
+	const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ?`).bind(id).first<JobRow>();
+	return row ? rowToJob(row, { redactHeaders: false }) : null;
+}
+
 export async function patchJob(
 	db: D1Database,
 	id: string,
 	patch: PatchJobInput
 ): Promise<Job | { error: string }> {
-	const job = await getJob(db, id);
+	const job = await getJobRaw(db, id);
 	if (!job) return { error: 'job not found' };
 	const now = new Date().toISOString();
 	let { name, url, cronExpr, timezone } = job;
+	let headers = job.headers;
+	let timeoutMs = job.timeoutMs;
+	let expectBodyPrefix = job.expectBodyPrefix;
 	const editsDefinition =
 		patch.name !== undefined ||
 		patch.url !== undefined ||
 		patch.cronExpr !== undefined ||
-		patch.timezone !== undefined;
+		patch.timezone !== undefined ||
+		patch.headers !== undefined ||
+		patch.timeoutMs !== undefined ||
+		patch.timeoutSeconds !== undefined ||
+		patch.expectBodyPrefix !== undefined;
 	if (editsDefinition) {
 		if (job.target !== 'http') {
 			return {
@@ -364,15 +564,21 @@ export async function patchJob(
 			name: patch.name ?? job.name,
 			url: patch.url ?? job.url ?? '',
 			cronExpr: patch.cronExpr ?? job.cronExpr ?? '',
-			timezone: patch.timezone ?? job.timezone
+			timezone: patch.timezone ?? job.timezone,
+			headers: patch.headers ?? job.headers,
+			timeoutMs: patch.timeoutMs ?? job.timeoutMs,
+			timeoutSeconds: patch.timeoutSeconds,
+			expectBodyPrefix:
+				patch.expectBodyPrefix !== undefined ? patch.expectBodyPrefix : job.expectBodyPrefix
 		});
 		if ('error' in v) return v;
-		({ name, url, cronExpr, timezone } = v);
+		({ name, url, cronExpr, timezone, headers, timeoutMs, expectBodyPrefix } = v);
 	}
 	const enabled = patch.enabled ?? job.enabled;
 	await db
 		.prepare(
-			`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, enabled = ?,
+			`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
+			 expect_body_prefix = ?, enabled = ?,
 			 next_run_at = CASE WHEN ? = 1 AND ? IS NOT NULL THEN ? ELSE next_run_at END,
 			 updated_at = ? WHERE id = ?`
 		)
@@ -381,6 +587,9 @@ export async function patchJob(
 			url,
 			cronExpr,
 			timezone,
+			JSON.stringify(headers),
+			timeoutMs,
+			expectBodyPrefix,
 			enabled ? 1 : 0,
 			enabled ? 1 : 0,
 			cronExpr,

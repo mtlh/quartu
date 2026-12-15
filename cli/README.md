@@ -63,7 +63,7 @@ leave the machine — only the references are synced.
 | `quartu show <id>`                                                                                     | One job like the web job page: schedule + timezone, command (fingerprint for local) or URL, next-run preview, recent run history. Resolves by server id, nativeId, or name; offline fallback shows the local definition. |
 | `quartu runs [--job <ref>] [--limit <n>]`                                                              | Recent run history from the registry (web `/runs`), newest first.                                                                                                                                                    |
 | `quartu add <id> --cron "<expr>" --cmd "<cmd>" [--name <label>] [--cwd <path>] [--env K=V...] [--install] [--sync] [--force] [--out <path>]` | Add/replace a **local** job in `.quartu.json` (walked up from cwd, else `./.quartu.json`) — no hand-editing JSON. `--install` also creates the `\Quartu\<id>` scheduled task; `--sync` also pushes to the registry. Duplicate ids need `--force`. |
-| `quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--disabled]`                    | Create an **HTTP (web) cron job** in the registry — the CLI twin of the web `/cloud` form, same validation. The `quartu-cron` Worker fires it every minute. Alias: `create-http`.                                        |
+| `quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--header "Name: value"...] [--timeout <seconds>] [--expect-body-prefix <text>] [--if-not-exists] [--disabled]` | Create/**upsert-by-name** an **HTTP (web) cron job** in the registry — the CLI twin of the web `/cloud` form, same validation. Re-running updates the same job (id stable) instead of duplicating, unless `--if-not-exists` leaves it untouched. The `quartu-cron` Worker fires it every minute. Alias: `create-http`. See [HTTP cron jobs](#http-web-cron-jobs). |
 | `quartu enable <id>` / `quartu disable <id>`                                                           | Toggle a registry job (web job-page toggle). For local jobs this is the registry flag only — the native entry is changed by `install`/`uninstall`, exactly like the web.                                                   |
 | `quartu delete <id> [--uninstall] [--force] [--dry-run]` (alias `rm`)                                  | Delete a job: local project jobs are removed from `.quartu.json` (`--uninstall` also deletes the `\Quartu\<id>` task; next `sync` prunes the row); HTTP/manual registry jobs are deleted server-side. Imported local rows need `--force` (they would otherwise reappear on sync). |
 | `quartu run <id> [--timeout <ms>] [--trigger manual\|scheduled]`                                      | Execute a job (by nativeId or project id) locally, capture stdout/stderr (capture capped at ~256KB/stream in memory) and show it **locally only**; report just exit code + timing via `POST /api/v1/runs` — output is never uploaded or stored server-side. Default timeout 10 minutes; on timeout the whole process tree is killed. `install` passes `--trigger scheduled`. |
@@ -89,6 +89,25 @@ restricted, or day/month names — is refused with exit 2. Create such a task na
 then run `quartu sync` to import it. `--dry-run` prints the exact `schtasks` command without
 running it. `--name <label>` overrides the task-name segment under `\Quartu\` (default: the job
 id, sanitized, with a warning on stderr if sanitization changed it); uninstall by that segment.
+
+## HTTP (web) cron jobs
+
+`quartu add-http` registers a job the `quartu-cron` Worker GETs on schedule (2xx/3xx = success, unless a body prefix is set). It is an **upsert by name**: scripted setup sequences can re-run safely — the same-named manual HTTP job is updated in place; `--if-not-exists` returns the existing job untouched instead. `--disabled` creates it disabled so you can verify, then `quartu enable <name>`.
+
+- **Headers:** repeatable `--header "Name: value"` (or `Name=value`). Values are `${QUARTU_*}`-expanded locally from your environment, so `--header "X-Cron-Secret:${QUARTU_CRON_SECRET}"` keeps the secret out of shell history. Expanded values are sent over TLS and stored in D1 — the Worker needs them to fire — but API/web/CLI reads always redact them (`•••`); `show` lists header names only. Header-bearing jobs require an `https://` URL.
+- **Timeout:** `--timeout <seconds>` (1–300, default 60) sets the per-run fetch timeout for slow endpoints.
+- **Body-aware success:** `--expect-body-prefix "<text>"` makes a run fail unless the trimmed response body starts with that text — useful when an endpoint returns 200-progress text but only signals completion with specific wording.
+
+Example (idempotent migration sequence; stagger cron minutes to sequence dependent jobs):
+
+```bash
+export QUARTU_CRON_SECRET=…   # never put the literal in a script committed to git
+quartu add-http pp-api    --url https://prempredict.vercel.app/load/api --cron "0 * * * *" --timezone UTC --header "X-Cron-Secret:${QUARTU_CRON_SECRET}" --timeout 60
+quartu add-http pp-teams  --url https://prempredict.vercel.app/load/table/teams --cron "1 * * * *" --timezone UTC --header "X-Cron-Secret:${QUARTU_CRON_SECRET}" --timeout 60
+quartu add-http pp-scores --url https://example.com/scores --cron "5,35 * * * *" --timezone UTC --header "Authorization:Bearer ${QUARTU_CRON_SECRET}" --timeout 120 --expect-body-prefix "Leaderboard cycle complete."
+```
+
+Note: `--header` expansion happens on **this** machine before the request; the server stores the expanded value. Treat the Quartu D1 (and machine tokens) accordingly.
 
 ## Cloudflare crons
 

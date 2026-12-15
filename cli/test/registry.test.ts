@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QuartuClient, type RegistryJob } from '../src/client.js';
+import { parseHeaderFlags, QuartuClient, type RegistryJob } from '../src/client.js';
 import { isValidCron, isValidTimeZone } from '../src/cron.js';
 import { parseProjectConfig, removeProjectJob, upsertProjectJob } from '../src/config.js';
 
@@ -30,6 +30,9 @@ const job = {
 	command: '',
 	commandFingerprint: null,
 	url: 'https://example.com/healthz',
+	headers: { 'X-Cron-Secret': '•••' },
+	timeoutMs: 60000,
+	expectBodyPrefix: null,
 	cwd: null,
 	nativeSchedule: null,
 	enabled: true,
@@ -62,12 +65,29 @@ describe('registry client (web parity)', () => {
 		const client = new QuartuClient({
 			serverUrl: 'https://q.example.com',
 			token: 'qt_x',
-			fetchFn: fakeFetch(calls, { job, ok: true, deleted: 'j1' }) as unknown as typeof fetch
+			fetchFn: fakeFetch(calls, { job, created: true, ok: true, deleted: 'j1' }) as unknown as typeof fetch
 		});
-		await client.createHttpJob({ name: 'ping', url: 'https://example.com/healthz', cronExpr: '*/15 * * * *' });
+		const created = await client.createHttpJob({
+			name: 'ping',
+			url: 'https://example.com/healthz',
+			cronExpr: '*/15 * * * *',
+			headers: { 'X-Cron-Secret': 's3cret' },
+			timeoutSeconds: 90,
+			expectBodyPrefix: 'ok',
+			ifNotExists: true
+		});
+		expect(created.created).toBe(true);
 		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/http/jobs');
 		expect(calls[0]?.init?.method).toBe('POST');
-		expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ name: 'ping' });
+		expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
+			name: 'ping',
+			headers: { 'X-Cron-Secret': 's3cret' },
+			timeoutSeconds: 90,
+			expectBodyPrefix: 'ok',
+			ifNotExists: true
+		});
+		// Server responses never carry real header values back.
+		expect(created.job.headers['X-Cron-Secret']).toBe('•••');
 
 		await client.patchJob('j1', { enabled: false });
 		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
@@ -95,6 +115,28 @@ describe('registry client (web parity)', () => {
 		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/machines');
 		await client.getJob('j1');
 		expect(calls[2]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
+	});
+});
+
+describe('parseHeaderFlags', () => {
+	it('parses "Name: value" and "Name=value", expanding ${QUARTU_*} only', () => {
+		const env = { QUARTU_CRON_SECRET: 's3cret', OTHER: 'nope' };
+		expect(
+			parseHeaderFlags(
+				['X-Cron-Secret:${QUARTU_CRON_SECRET}', 'Authorization=Bearer ${OTHER}'],
+				env
+			)
+		).toEqual({ 'X-Cron-Secret': 's3cret', Authorization: 'Bearer ${OTHER}' });
+	});
+
+	it('keeps colons inside values and trims', () => {
+		expect(parseHeaderFlags(['X-Ts: 2026-12-15T18:00:00Z '], {})).toEqual({
+			'X-Ts': '2026-12-15T18:00:00Z'
+		});
+	});
+
+	it('rejects entries without a separator', () => {
+		expect(() => parseHeaderFlags(['NoSeparator'], {})).toThrow(/expected "Name: value"/);
 	});
 });
 

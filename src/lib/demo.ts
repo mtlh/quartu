@@ -38,6 +38,9 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-180),
 		nextRunAt: iso(720),
 		lastStatus: 'ok',
+		headers: {},
+		timeoutMs: 60_000,
+		expectBodyPrefix: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -61,6 +64,9 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-60 * 20),
 		nextRunAt: iso(60 * 4),
 		lastStatus: 'failed',
+		headers: {},
+		timeoutMs: 60_000,
+		expectBodyPrefix: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -84,6 +90,9 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-60 * 24 * 9),
 		nextRunAt: null,
 		lastStatus: 'ok',
+		headers: {},
+		timeoutMs: 60_000,
+		expectBodyPrefix: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -107,6 +116,9 @@ export const demoJobs: Job[] = [
 		lastRunAt: null,
 		nextRunAt: iso(1),
 		lastStatus: 'unknown',
+		headers: {},
+		timeoutMs: 60_000,
+		expectBodyPrefix: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -130,6 +142,9 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-15),
 		nextRunAt: iso(15),
 		lastStatus: 'ok',
+		headers: {},
+		timeoutMs: 60_000,
+		expectBodyPrefix: null,
 		createdAt: created,
 		updatedAt: created
 	}
