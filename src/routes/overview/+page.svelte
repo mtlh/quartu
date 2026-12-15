@@ -1,7 +1,7 @@
 <script lang="ts">
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
-	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -34,6 +34,20 @@
 		<div class="label">Machines online</div>
 	</div>
 </div>
+
+<section class="card" aria-labelledby="run-stats">
+	<h2 id="run-stats">Runs — last {data.overviewStats.windowDays} days</h2>
+	<dl class="dl">
+		<dt>Runs</dt>
+		<dd>{data.overviewStats.runCount}</dd>
+		<dt>Success rate</dt>
+		<dd>{formatPercent(data.overviewStats.successRate)}</dd>
+		<dt>Average duration</dt>
+		<dd class="mono">{formatDurationMs(data.overviewStats.avgDurationMs)}</dd>
+		<dt>Max duration</dt>
+		<dd class="mono">{formatDurationMs(data.overviewStats.maxDurationMs)}</dd>
+	</dl>
+</section>
 
 {#if data.failed.length > 0}
 	<section class="card card--table" aria-labelledby="needs-attention">

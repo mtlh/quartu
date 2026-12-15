@@ -109,12 +109,12 @@ balloon unseen. `npm run bench:cli` runs `--suite all`.
 | every `cli-errors` case         |        ~90–180 ms† |                    400 ms |
 | `doctorExecMs` (schtasks probe) |       ~1,000 ms† ‡ |           5,000 ms (warn) |
 | `scanMs` (schtasks probe)       |       ~2,500 ms† ‡ |          15,000 ms (warn) |
-| `distBytes`                     |        138,446 B † |                 163,840 B |
-| `cliJsBytes`                    |          3,545 B † |                  12,288 B |
-| `mainBytes` (largest chunk)     |         59,199 B † |                  98,304 B |
+| `distBytes`                     |        149,411 B † |                 163,840 B |
+| `cliJsBytes`                    |          3,815 B † |                  12,288 B |
+| `mainBytes` (largest chunk)     |         63,532 B † |                  98,304 B |
 | other entry chunks              | 257–8,107 B each † | 2–20 KiB ea. (see config) |
-| `chunkBytes` (shared `chunk-*`) |         32,760 B † |                  40,960 B |
-| `fileCount`                     |                 23 |                        24 |
+| `chunkBytes` (shared `chunk-*`) |         33,130 B † |                  40,960 B |
+| `fileCount`                     |                 24 |                        24 |
 
 † Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
 start alone measures ~90 ms there); CI runners are faster. Timings drift

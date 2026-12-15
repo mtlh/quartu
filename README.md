@@ -24,6 +24,7 @@ See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rul
 - ✅ HTTP jobs beyond bare GET (migration `0005`, apply before deploying the Worker/web): per-job **method** (GET/POST/PUT/PATCH/DELETE/HEAD, default GET), optional **request body** (text sent as-is, max 16 KiB, https-only, stored in D1 and redacted on every read path like header values — only a "set" indicator is shown) and optional **expected exact status**. Defaults preserve the legacy semantics exactly (GET, no body, 2xx/3xx + body-prefix check). Arbitrary shell/container execution in the cloud remains a non-goal by platform design: Cloudflare Workers cannot run local commands, so cloud execution stays HTTP-only
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks on Windows (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 - ✅ Linux/macOS machines: `scan`/`sync`/`install`/`uninstall`/`doctor`/`run` work via the **user crontab** (the common denominator on both OSes). Quartu-owned lines are tagged `# quartu:<segment>` (registry `nativeId` `quartu:<segment>`); only tagged lines are discovered/replaced/removed, everything else in the crontab is untouched. systemd user timers / launchd are deliberate non-backends.
+- ✅ Governance & observability (migration `0006`): secret-free **audit trail** of registry mutations (Settings page + `GET /api/v1/audit`), hourly **run retention** in the `quartu-cron` Worker (`QUARTU_RUN_RETENTION_DAYS`, default 90, `0` disables; a job's latest run is never deleted), trailing-30-day **run statistics** (count / success rate / avg + max duration) on the overview, job page, run history, `quartu status`/`show` and `GET /api/v1/stats`, and versioned **registry export/import** (`GET /api/v1/export`, Settings download, `quartu export|import` — header values and commands excluded by design; import recreates HTTP jobs and honestly skips local/cloud rows). No Prometheus/OTel exporter: the JSON stats/audit APIs are the documented interface.
 
 ## Web app
 
@@ -131,7 +132,9 @@ See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
 token can only sync/report for its own machine (plus single-owner registry reads and HTTP-job
 management); HTTP-job header values **and request bodies** are stored in D1 (the cron Worker must
 send them) but are redacted on every API/UI/CLI read path (only a "set" indicator is shown) and
-header-/body-bearing jobs require https; local sync is metadata-only —
+header-/body-bearing jobs require https; the audit trail records actor/action/target/summary only —
+never header values, bodies, commands, run output or token material — and registry exports exclude
+header values, request bodies and token hashes; local sync is metadata-only —
 job commands (only a SHA-256 fingerprint is uploaded) and run output never
 leave your machine, so the registry knows names/schedules/status but not what
 your jobs actually run; job commands are never pushed and executed remotely;

@@ -39,7 +39,7 @@ export const actions: Actions = {
 		};
 		const v = validateHttpJob(input);
 		if ('error' in v) return fail(400, { error: v.error });
-		const { job, created } = await createHttpJob(db, input);
+		const { job, created } = await createHttpJob(db, input, { kind: 'session' });
 		return { success: true, name: job.name, created };
 	}
 };
