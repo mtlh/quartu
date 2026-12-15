@@ -3,9 +3,10 @@
 	"name": "quartu",
 	"compatibility_date": "2026-11-15",
 	"compatibility_flags": ["nodejs_als"],
+	"main": ".cloudflare/output/v1/workers/default/bundle/index.js",
 	"assets": {
 		"binding": "ASSETS",
-		"directory": ".svelte-kit/cloudflare/client"
+		"directory": ".cloudflare/output/v1/workers/default/assets"
 	},
 	"previews": {}
 }
