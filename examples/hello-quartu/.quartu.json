@@ -1,0 +1,10 @@
+{
+	"jobs": [
+		{
+			"id": "hello-quartu",
+			"name": "Hello Quartu (example)",
+			"cron": "0 9 * * *",
+			"cmd": "echo Quartu example ran %DATE% %TIME% >> \"%USERPROFILE%\\.quartu\\example.log\""
+		}
+	]
+}
