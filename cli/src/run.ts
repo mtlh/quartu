@@ -71,9 +71,13 @@ export class BoundedCapture {
 }
 
 /**
- * Kill a child and (on Windows) its whole process tree. With shell:true the
+ * Kill a child and its whole process tree. On Windows, with shell:true the
  * direct child is a shell, so plain kill() would orphan grandchildren;
- * taskkill /T /F reaps the tree. Falls back to child.kill() on any failure.
+ * taskkill /T /F reaps the tree. On POSIX the child is spawned detached
+ * (its own process group, see {@link buildSpawnSpec}), so signalling the
+ * negative pid reaches grandchildren spawned by /bin/sh; a SIGKILL is
+ * scheduled shortly after SIGTERM in case the job ignores it. Falls back
+ * to child.kill() on any failure.
  */
 export async function killProcessTree(
 	child: ChildProcess,
@@ -88,11 +92,42 @@ export async function killProcessTree(
 			// fall through to plain kill
 		}
 	}
+	if (platform !== 'win32' && pid !== undefined) {
+		try {
+			process.kill(-pid, 'SIGTERM');
+			const escalation = setTimeout(() => {
+				try {
+					process.kill(-pid, 'SIGKILL');
+				} catch {
+					// already gone
+				}
+			}, 2_000);
+			escalation.unref?.();
+			return;
+		} catch {
+			// Not a process-group leader (or already gone): plain kill below.
+		}
+	}
 	try {
 		child.kill();
 	} catch {
 		// already gone
 	}
+}
+
+/** How to spawn a job command string on a platform (pure; unit-testable). */
+export function buildSpawnSpec(
+	command: string,
+	platform: string = process.platform,
+	shellPath = '/bin/sh'
+): { file: string; args: string[]; shell: boolean; detached: boolean } {
+	if (platform === 'win32') {
+		// Windows behaviour is unchanged: the command string goes through cmd.
+		return { file: command, args: [], shell: true, detached: false };
+	}
+	// POSIX: /bin/sh parses the command string (pipes, quotes, env refs);
+	// detached puts the shell in its own process group for tree-kill.
+	return { file: shellPath, args: ['-c', command], shell: false, detached: true };
 }
 import type { StateJobSnapshot, SyncState } from './state.js';
 
@@ -164,7 +199,7 @@ export interface ExecutedRun {
 
 export async function executeRun(
 	job: ResolvedRunJob,
-	opts: { timeoutMs?: number } = {}
+	opts: { timeoutMs?: number; platform?: string; shellPath?: string } = {}
 ): Promise<ExecutedRun> {
 	const timeoutMs = opts.timeoutMs ?? 600_000;
 	const startedAt = new Date().toISOString();
@@ -178,16 +213,18 @@ export async function executeRun(
 		let timedOut = false;
 		let settled = false;
 
-		const child = spawn(job.command, {
-			shell: process.platform === 'win32',
+		const spec = buildSpawnSpec(job.command, opts.platform ?? process.platform, opts.shellPath);
+		const child = spawn(spec.file, spec.args, {
+			shell: spec.shell,
+			detached: spec.detached,
 			cwd,
 			env
 		});
 
 		const timer = setTimeout(() => {
 			timedOut = true;
-			// Kill the whole tree (shell:true orphans grandchildren on Windows).
-			void killProcessTree(child).catch(() => undefined);
+			// Kill the whole tree (the shell child would orphan grandchildren).
+			void killProcessTree(child, opts.platform ?? process.platform).catch(() => undefined);
 		}, timeoutMs);
 
 		const finish = (exitCode: number, signal: string | null): void => {

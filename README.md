@@ -1,7 +1,7 @@
 # Quartu
 
 A personal cron control plane: every local and cloud cron in one place instead of
-spread across Task Scheduler, crontabs, Cloudflare Cron Triggers and misc. services.
+spread across Task Scheduler, crontabs, Cloudflare Cron Triggers and misc. services. Local machines can be Windows, Linux, or macOS.
 
 Two pieces, one system:
 
@@ -20,7 +20,8 @@ See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rul
 - ✅ Phases 0–4: D1 schema + token auth + `/api/v1` sync API, dashboard (overview / local / cloud / runs / settings), CLI `init`/`doctor`/`scan`/`sync`/`list`/`run`/`install`/`uninstall`/`import-cloudflare`/`prune`, HTTP jobs executed by the `quartu-cron` Worker every minute, optional failure webhook (`QUARTU_ALERT_WEBHOOK_URL` secret)
 - ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/server/db.ts`)
 - ✅ HTTP job options (migration `0004`, apply before deploying the Worker/web): per-job request **headers** (stored in D1, redacted on every read path, https-only), per-job fetch **timeout** (default 60s), optional **expected body prefix** for body-aware success, and idempotent **upsert-by-name** `add-http` (`--if-not-exists` to leave existing jobs untouched) for scripted setup/migrations
-- ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
+- ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks on Windows (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
+- ✅ Linux/macOS machines: `scan`/`sync`/`install`/`uninstall`/`doctor`/`run` work via the **user crontab** (the common denominator on both OSes). Quartu-owned lines are tagged `# quartu:<segment>` (registry `nativeId` `quartu:<segment>`); only tagged lines are discovered/replaced/removed, everything else in the crontab is untouched. systemd user timers / launchd are deliberate non-backends.
 
 ## Web app
 
@@ -55,9 +56,9 @@ no-login local demo). Machine tokens are created in **Settings** and shown once 
 
 ```sh
 cd cli && npm install && npm run build   # or: npx @mtlh/quartu (once published)
-node cli/dist/cli.js init --server https://your-quartu.example.com --token qt_... --name my-pc --from task-scheduler
+node cli/dist/cli.js init --server https://your-quartu.example.com --token qt_... --name my-pc --from task-scheduler   # Windows; --from crontab on Linux/macOS
 quartu doctor
-quartu scan          # preview discovered Task Scheduler tasks (read-only)
+quartu scan          # preview discovered native-scheduler Quartu entries (read-only)
 quartu sync          # push the snapshot to the registry
 quartu list --json
 quartu run <id>      # execute a job locally, capture output, report the run
