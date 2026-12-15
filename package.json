@@ -12,7 +12,7 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
-		"build": "wrangler types --check --include-main-module false && vite build",
+		"build": "wrangler types --check --include-main-module false && vite build && node scripts/postbuild-cloudflare.mjs",
 		"preview": "wrangler dev --port 4173",
 		"deploy": "npm run build && wrangler deploy",
 		"prepare": "svelte-kit sync || echo ''",
