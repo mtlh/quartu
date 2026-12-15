@@ -37,7 +37,14 @@
 			{job.cronExpr ?? job.nativeSchedule ?? '—'} <span class="muted">({job.timezone})</span>
 		</dd>
 		<dt>Command</dt>
-		<dd class="mono">{job.url ?? (job.command || '—')}</dd>
+		<dd class="mono">
+			{job.url ??
+				(job.command
+					? job.command
+					: job.commandFingerprint
+						? `withheld on ${job.machineName ?? 'your machine'} · sha256:${job.commandFingerprint.slice(0, 8)}… (fingerprint only — the command itself never leaves that machine)`
+						: 'Withheld — local commands are never synced to Quartu')}
+		</dd>
 		{#if job.cwd}<dt>Working dir</dt>
 			<dd class="mono">{job.cwd}</dd>{/if}
 		{#if job.nativeId}<dt>Native ID</dt>
@@ -98,7 +105,9 @@
 						<td>
 							{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
 							{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
-							{#if !run.stdout && !run.stderr}<span class="muted">—</span>{/if}
+							{#if !run.stdout && !run.stderr}<span class="muted">
+									{job.target === 'local' ? 'output kept on machine' : '—'}
+								</span>{/if}
 						</td>
 					</tr>
 				{/each}

@@ -28,9 +28,10 @@ export const demoJobs: Job[] = [
 		nativeId: '\\Quartu\\nightly-backup',
 		cronExpr: '0 3 * * *',
 		timezone: 'Europe/London',
-		command: 'npm run backup',
+		command: '',
+		commandFingerprint: 'f39cea0180f2a7188730db418207a0ca9e18df75008185fb7c1b9696a07df4a2',
 		url: null,
-		cwd: 'C:\\work\\my-app',
+		cwd: null,
 		nativeSchedule: null,
 		enabled: true,
 		tags: ['backup'],
@@ -50,7 +51,8 @@ export const demoJobs: Job[] = [
 		nativeId: '\\Microsoft\\Office\\DemoReminder',
 		cronExpr: '0 9 * * 1-5',
 		timezone: 'Europe/London',
-		command: 'powershell -File C:\\scripts\\remind.ps1',
+		command: '',
+		commandFingerprint: '94532252bf36d7c18055c1d070afa6b08394925277ae45802d7e97fece4c2aad',
 		url: null,
 		cwd: null,
 		nativeSchedule: 'Weekly Mon-Fri 09:00',
@@ -72,7 +74,8 @@ export const demoJobs: Job[] = [
 		nativeId: '\\Legacy\\old-export',
 		cronExpr: null,
 		timezone: 'Europe/London',
-		command: 'C:\\legacy\\export.exe',
+		command: '',
+		commandFingerprint: '8b7af1d5208185e41f92593c336cbe6a6eac33645ade388c47cef77f14aef20d',
 		url: null,
 		cwd: null,
 		nativeSchedule: 'Daily 02:00 (disabled in Task Scheduler)',
@@ -95,6 +98,7 @@ export const demoJobs: Job[] = [
 		cronExpr: '* * * * *',
 		timezone: 'UTC',
 		command: '',
+		commandFingerprint: null,
 		url: null,
 		cwd: null,
 		nativeSchedule: null,
@@ -117,6 +121,7 @@ export const demoJobs: Job[] = [
 		cronExpr: '*/15 * * * *',
 		timezone: 'UTC',
 		command: '',
+		commandFingerprint: null,
 		url: 'https://example.com/healthz',
 		cwd: null,
 		nativeSchedule: null,
@@ -140,7 +145,7 @@ export const demoRuns: Run[] = [
 		exitCode: 1,
 		trigger: 'scheduled',
 		stdout: '',
-		stderr: 'remind.ps1: cannot find outlook (demo output)'
+		stderr: ''
 	},
 	{
 		id: 'demo-run-2',
@@ -150,7 +155,7 @@ export const demoRuns: Run[] = [
 		finishedAt: iso(-164),
 		exitCode: 0,
 		trigger: 'scheduled',
-		stdout: 'backup complete: 42 files, 118 MB (demo output)',
+		stdout: '',
 		stderr: ''
 	}
 ];

@@ -85,6 +85,8 @@ Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
 ## Security
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
-token can only sync/report for its own machine; job commands are never pushed
-and executed remotely; `${QUARTU_*}` secret values are resolved locally at run
-time and never synced.
+token can only sync/report for its own machine; local sync is metadata-only —
+job commands (only a SHA-256 fingerprint is uploaded) and run output never
+leave your machine, so the registry knows names/schedules/status but not what
+your jobs actually run; job commands are never pushed and executed remotely;
+`${QUARTU_*}` secret values are resolved locally at run time and never synced.

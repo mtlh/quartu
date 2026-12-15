@@ -12,6 +12,8 @@ export interface Job {
 	cronExpr: string | null;
 	timezone: string;
 	command: string;
+	/** SHA-256 of the local command (local jobs); plaintext never synced. */
+	commandFingerprint: string | null;
 	url: string | null;
 	cwd: string | null;
 	nativeSchedule: string | null;

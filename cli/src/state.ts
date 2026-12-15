@@ -1,10 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { SyncJobInput } from './client.js';
+import { commandFingerprint, type SyncJobInput } from './client.js';
 import { defaultUserConfigDir } from './config.js';
 
-export interface StateJobSnapshot extends SyncJobInput {
-	nativeSchedule?: string;
+export interface StateJobSnapshot extends Omit<SyncJobInput, 'commandFingerprint'> {
+	/**
+	 * Local-only plaintext command, kept in state.json so `quartu run` can
+	 * execute jobs without re-scanning. NEVER sent to the server (the wire
+	 * shape is SyncJobInput, which has no command field). Optional because
+	 * state files written by older versions may lack the fingerprint (they
+	 * carry only `command`) — diffJobs hashes those on the fly.
+	 */
+	command?: string;
+	commandFingerprint?: string | null;
 	scheduleType?: string;
 }
 
@@ -112,7 +120,19 @@ export interface StateDiff {
 }
 
 function comparable(j: StateJobSnapshot): string {
-	return JSON.stringify([j.name, j.cronExpr, j.timezone, j.command, j.enabled, j.source, j.target]);
+	// Compare fingerprints, not plaintext: identical for legacy state files
+	// that only carry `command`, without diffing on the secret itself.
+	const fingerprint =
+		j.commandFingerprint ?? (j.command ? commandFingerprint(j.command) : null);
+	return JSON.stringify([
+		j.name,
+		j.cronExpr,
+		j.timezone,
+		fingerprint,
+		j.enabled,
+		j.source,
+		j.target
+	]);
 }
 
 export function diffJobs(prev: SyncState | null, nextJobs: StateJobSnapshot[]): StateDiff {

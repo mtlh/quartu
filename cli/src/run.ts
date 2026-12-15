@@ -139,12 +139,13 @@ export function resolveRunJob(
 	if (state) {
 		const jobs = stateJobs;
 		const byNative = jobs.find((j) => j.nativeId === id || j.name === id);
-		if (byNative) return { id: byNative.nativeId, name: byNative.name, command: byNative.command };
+		if (byNative)
+			return { id: byNative.nativeId, name: byNative.name, command: byNative.command ?? '' };
 		// Match by server job id if known locally.
 		const nativeForServerId = Object.entries(state.jobIds).find(([, v]) => v === id)?.[0];
 		if (nativeForServerId) {
 			const j = state.jobs[nativeForServerId];
-			if (j) return { id: j.nativeId, name: j.name, command: j.command };
+			if (j) return { id: j.nativeId, name: j.name, command: j.command ?? '' };
 		}
 	}
 	return null;
