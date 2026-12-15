@@ -20,8 +20,9 @@
  * writes. Exit codes are part of the contract and vary per case:
  *   help/version/success cases exit 0; no-config and not-found error
  *   paths exit 2 (ConfigError); commander usage errors exit 1.
- * `scan` and a real `doctor` run probe schtasks, so on Windows they take
- * seconds (budgeted loose/warn, sampled less); on Linux CI both are fast.
+ * `scan` and a real `doctor` run probe the native scheduler (schtasks on
+ * Windows, crontab on Linux/macOS), so on Windows they take seconds
+ * (budgeted loose/warn, sampled less); on Linux CI both are fast.
  *
  * Suites (--suite, default all):
  *   help    --version, top-level --help/help, and <cmd> --help for every
@@ -143,12 +144,13 @@ const offlineCases = [
 	{ metric: 'pruneDryRunMs', args: ['prune', '--dry-run', '--json'] },
 	{ metric: 'pruneMs', args: ['prune', '--json'] },
 	// Slow only where schtasks exists (Windows): fewer samples, loose budgets.
-	// Off Windows scanWindowsTasks throws by design -> exit 2, asserted as such.
+	// scan succeeds on every supported platform (schtasks / user crontab);
+	// only unsupported platforms assert the exit-2 path.
 	{
 		metric: 'scanMs',
 		args: ['scan', '--json'],
 		samples: 3,
-		expectStatus: process.platform === 'win32' ? 0 : 2
+		expectStatus: ['win32', 'linux', 'darwin'].includes(process.platform) ? 0 : 2
 	},
 	{ metric: 'doctorExecMs', args: ['doctor', '--json'], samples: 3, expectStatus: 2 }
 ];

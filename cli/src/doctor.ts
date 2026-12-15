@@ -11,6 +11,7 @@ import {
 	type MachineConfig
 } from './config.js';
 import { tryLoadState } from './state.js';
+import type { CommandRunner } from './posix.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,7 +54,9 @@ function displayConfigPath(explicitPath?: string): string {
 	}
 }
 
-export async function runDoctor(opts: { configPath?: string } = {}): Promise<DoctorResult> {
+export async function runDoctor(
+	opts: { configPath?: string; platform?: string; runner?: CommandRunner } = {}
+): Promise<DoctorResult> {
 	const checks: DoctorCheck[] = [];
 	const configPath = displayConfigPath(opts.configPath);
 
@@ -80,26 +83,46 @@ export async function runDoctor(opts: { configPath?: string } = {}): Promise<Doc
 		});
 	}
 
-	// schtasks probe and server probe are independent — run them concurrently
-	// and push results in the original display order.
-	const schtasksCheck = async (): Promise<DoctorCheck> => {
-		if (process.platform !== 'win32') {
-			return { name: 'schtasks', status: 'warn', detail: 'not on Windows — scan unavailable' };
+	// Native-scheduler probe and server probe are independent — run them
+	// concurrently and push results in the original display order.
+	const platform = opts.platform ?? process.platform;
+	const schedulerCheck = async (): Promise<DoctorCheck> => {
+		if (platform === 'win32') {
+			try {
+				await execFileAsync('schtasks', ['/query', '/fo', 'CSV'], {
+					encoding: 'utf8',
+					timeout: 15_000,
+					maxBuffer: 4 * 1024 * 1024
+				});
+				return { name: 'schtasks', status: 'pass', detail: 'reachable' };
+			} catch (e) {
+				return {
+					name: 'schtasks',
+					status: 'fail',
+					detail: e instanceof Error ? e.message : String(e)
+				};
+			}
 		}
-		try {
-			await execFileAsync('schtasks', ['/query', '/fo', 'CSV'], {
-				encoding: 'utf8',
-				timeout: 15_000,
-				maxBuffer: 4 * 1024 * 1024
-			});
-			return { name: 'schtasks', status: 'pass', detail: 'reachable' };
-		} catch (e) {
-			return {
-				name: 'schtasks',
-				status: 'fail',
-				detail: e instanceof Error ? e.message : String(e)
-			};
+		if (platform === 'linux' || platform === 'darwin') {
+			try {
+				// Lazy: keep the crontab backend graph out of the doctor chunk
+				// on Windows (same lazy pattern as main.ts actions).
+				const { probeUserCrontab } = await import('./posix.js');
+				await probeUserCrontab({ platform, runner: opts.runner });
+				return { name: 'crontab', status: 'pass', detail: 'reachable' };
+			} catch (e) {
+				return {
+					name: 'crontab',
+					status: 'fail',
+					detail: e instanceof Error ? e.message : String(e)
+				};
+			}
 		}
+		return {
+			name: 'scheduler',
+			status: 'warn',
+			detail: `unsupported platform (${platform}) — scan/install unavailable`
+		};
 	};
 
 	const serverCheck = async (): Promise<DoctorCheck> => {
@@ -127,8 +150,8 @@ export async function runDoctor(opts: { configPath?: string } = {}): Promise<Doc
 		}
 	};
 
-	const [schtasksResult, serverResult] = await Promise.all([schtasksCheck(), serverCheck()]);
-	checks.push(schtasksResult, serverResult);
+	const [schedulerResult, serverResult] = await Promise.all([schedulerCheck(), serverCheck()]);
+	checks.push(schedulerResult, serverResult);
 
 	const statePath = join(defaultUserConfigDir(), 'state.json');
 	const state = tryLoadState(statePath);

@@ -109,19 +109,19 @@ balloon unseen. `npm run bench:cli` runs `--suite all`.
 | every `cli-errors` case         |        ~90–180 ms† |                    400 ms |
 | `doctorExecMs` (schtasks probe) |       ~1,000 ms† ‡ |           5,000 ms (warn) |
 | `scanMs` (schtasks probe)       |       ~2,500 ms† ‡ |          15,000 ms (warn) |
-| `distBytes`                     |        110,347 B † |                 163,840 B |
-| `cliJsBytes`                    |          3,545 B † |                  12,288 B |
-| `mainBytes` (largest chunk)     |         53,704 B † |                  98,304 B |
-| other entry chunks              | 321–9,337 B each † | 2–20 KiB ea. (see config) |
-| `chunkBytes` (shared `chunk-*`) |         16,379 B † |                  32,768 B |
-| `fileCount`                     |                 17 |                        24 |
+| `distBytes`                     |        149,411 B † |                 163,840 B |
+| `cliJsBytes`                    |          3,815 B † |                  12,288 B |
+| `mainBytes` (largest chunk)     |         63,532 B † |                  98,304 B |
+| other entry chunks              | 257–8,107 B each † | 2–20 KiB ea. (see config) |
+| `chunkBytes` (shared `chunk-*`) |         33,130 B † |                  40,960 B |
+| `fileCount`                     |                 24 |                        24 |
 
 † Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
 start alone measures ~90 ms there); CI runners are faster. Timings drift
 with machine load; the budgets, not the medians, are the contract.
-‡ `doctor`/`scan` probe `schtasks /query` on Windows (seconds there);
-off-Windows `scan` exits 2 by design (asserted per-platform) and
-`doctor` warns on schtasks. Both are sampled 3×, budgeted as warnings.
+‡ `doctor`/`scan` probe the native scheduler (`schtasks /query` on Windows —
+seconds there; `crontab -l` on Linux/macOS). Both are sampled 3×, budgeted
+as warnings.
 
 `--version`/`--help` (and now every subcommand `--help`) staying near
 bare-Node startup is the point: the

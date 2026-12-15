@@ -4,28 +4,12 @@ import { commandFingerprint, type SyncJobInput } from './client.js';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Local-only scan result. Carries the plaintext `command` because local
- * execution (`quartu run`) needs it — it must never be put on the wire;
- * use {@link toSyncJob} for the metadata-only upload shape.
- */
-export interface ScannedJob {
-	nativeId: string;
-	name: string;
-	cronExpr: string | null;
-	timezone: string;
-	command: string;
-	enabled: boolean;
-	source: 'imported';
-	target: 'local';
-	nextRunAt: string | null;
-	lastStatus: string | null;
-	nativeSchedule: string;
-	scheduleType: string;
-	lastRunAt: string | null;
-	lastResult: string | null;
-	status: string;
-}
+import { localTimeZone, mergeScannedJobs, type ScannedJob } from './scan-shared.js';
+
+// Re-exported for existing importers; definitions live in scan-shared.ts so
+// the POSIX crontab parser can use them without the schtasks graph.
+export { localTimeZone, mergeScannedJobs } from './scan-shared.js';
+export type { ScannedJob } from './scan-shared.js';
 
 /** Small RFC-4180-style CSV parser: quoted fields, "" escapes, CRLF, embedded newlines. */
 export function parseCsv(text: string): string[][] {
@@ -79,14 +63,6 @@ export function parseCsv(text: string): string[][] {
 		rows.push(row);
 	}
 	return rows.filter((r) => !(r.length === 1 && r[0] === ''));
-}
-
-export function localTimeZone(): string {
-	try {
-		return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-	} catch {
-		return 'UTC';
-	}
 }
 
 /**
@@ -299,45 +275,6 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 		});
 	}
 	return mergeScannedJobs(jobs);
-}
-
-/**
- * schtasks /v emits one row per trigger, so a multi-trigger task appears
- * several times with the same TaskName. Merge those rows into one job:
- * cron is kept only when every trigger maps to the same expression,
- * otherwise cronExpr is null and all native schedules are preserved.
- */
-export function mergeScannedJobs(jobs: ScannedJob[]): ScannedJob[] {
-	const groups = new Map<string, ScannedJob[]>();
-	for (const job of jobs) {
-		const group = groups.get(job.nativeId);
-		if (group) group.push(job);
-		else groups.set(job.nativeId, [job]);
-	}
-	const merged: ScannedJob[] = [];
-	for (const group of groups.values()) {
-		const first = group[0] as ScannedJob;
-		if (group.length === 1) {
-			merged.push(first);
-			continue;
-		}
-		let base = first;
-		for (const job of group) {
-			if (job.lastRunAt && (!base.lastRunAt || job.lastRunAt > base.lastRunAt)) base = job;
-		}
-		const sameCron = group.every((job) => job.cronExpr === first.cronExpr);
-		const nextRuns = group.map((j) => j.nextRunAt).filter((v): v is string => v !== null).sort();
-		const lastRuns = group.map((j) => j.lastRunAt).filter((v): v is string => v !== null).sort();
-		merged.push({
-			...base,
-			cronExpr: sameCron ? first.cronExpr : null,
-			nativeSchedule: [...new Set(group.map((j) => j.nativeSchedule))].join(' | '),
-			scheduleType: [...new Set(group.map((j) => j.scheduleType))].join(' | '),
-			nextRunAt: nextRuns[0] ?? null,
-			lastRunAt: lastRuns[lastRuns.length - 1] ?? null
-		});
-	}
-	return merged;
 }
 
 export async function scanWindowsTasks(): Promise<ScannedJob[]> {

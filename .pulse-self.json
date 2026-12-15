@@ -413,7 +413,7 @@
 					"label": "paths chunk size"
 				},
 				"chunkBytes": {
-					"max": 32768,
+					"max": 40960,
 					"regression": 10,
 					"format": "bytes",
 					"label": "shared chunks size"

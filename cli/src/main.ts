@@ -46,9 +46,9 @@ function exitCodeForError(e: unknown): number {
 	const name = e instanceof Error ? e.name : '';
 	if (name === 'ConfigError') return 2;
 	if (name === 'QuartuApiError') return 1;
-	// schtasks failures (incl. uninstall of a task that is not found) are
-	// tool/check failures -> 1; usage/config problems above stay 2.
-	if (name === 'SchtasksError') return 1;
+	// schtasks/crontab failures (incl. uninstall of an entry that is not
+	// found) are tool/check failures -> 1; usage/config problems above stay 2.
+	if (name === 'SchtasksError' || name === 'CrontabError') return 1;
 	if (name === 'StateError') return 2;
 	return 2;
 }
@@ -110,9 +110,10 @@ async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSumma
 	const { defaultStatePath, diffJobs, loadState, saveState, snapshotState } =
 		await import('./state.js');
 	const config = loadMachineConfig(opts.config);
-	info(opts, 'Scanning Task Scheduler (opt-in \\Quartu\\ tasks only)…');
-	const { scanWindowsTasks, toSyncJob, localTimeZone } = await import('./scan-windows.js');
-	const scannedTasks = await scanWindowsTasks();
+	const { nativeSchedulerLabel, scanNativeTasks } = await import('./scan-native.js');
+	info(opts, `Scanning ${nativeSchedulerLabel()} (opt-in Quartu entries only)…`);
+	const { toSyncJob, localTimeZone } = await import('./scan-windows.js');
+	const scannedTasks = await scanNativeTasks();
 	const project = loadProjectConfig(opts.config);
 	const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
 	const localJobs: StateJobSnapshot[] = [
@@ -170,12 +171,72 @@ async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSumma
 interface InstallSummary {
 	id: string;
 	cron: string;
+	/** `\Quartu\<segment>` on Windows; `quartu:<segment>` on Linux/macOS. */
 	taskName: string;
 	tr: string;
 	schedule: unknown;
 	command: string;
 	args: string[];
 	verified?: boolean;
+	backend: 'schtasks' | 'crontab';
+}
+
+/** Remove only the Quartu-managed native entry for a job (uninstall + delete --uninstall). */
+async function performUninstall(
+	opts: GlobalOpts,
+	rawId: string,
+	dryRun: boolean
+): Promise<{ taskName: string; command: string; args: string[] }> {
+	const { ConfigError } = await import('./config.js');
+	if (process.platform === 'win32') {
+		const {
+			buildDeleteArgs,
+			deleteScheduledTask,
+			formatSchtasksCommand,
+			isQuartuTaskName,
+			sanitizeTaskSegment
+		} = await import('./install.js');
+		const segment = sanitizeTaskSegment(rawId);
+		if (!segment) {
+			throw new ConfigError(`Refusing to uninstall: id "${rawId}" has no usable task name segment.`);
+		}
+		// Sanitization strips path separators, so the result can never escape
+		// the \Quartu\ namespace; assert anyway before touching schtasks.
+		const taskName = `\\Quartu\\${segment}`;
+		if (!isQuartuTaskName(taskName)) {
+			throw new ConfigError(`Refusing to uninstall "${taskName}": not a \\Quartu\\ task.`);
+		}
+		if (segment !== rawId) warn(opts, `Warning: task name segment "${rawId}" sanitized to "${segment}".`);
+		const args = buildDeleteArgs(taskName);
+		const command = formatSchtasksCommand(args);
+		if (dryRun) return { taskName, command, args };
+		info(opts, `Uninstalling ${taskName}…`);
+		// A missing task surfaces as SchtasksError -> exit 1 (documented):
+		// the requested end state was not reached, but this is not a usage error.
+		await deleteScheduledTask(taskName);
+		return { taskName, command, args };
+	}
+	if (process.platform === 'linux' || process.platform === 'darwin') {
+		const { quartuNativeId, segmentFromQuartuRef } = await import('./crontab.js');
+		const segment = segmentFromQuartuRef(rawId);
+		if (!segment) {
+			throw new ConfigError(`Refusing to uninstall: id "${rawId}" has no usable segment.`);
+		}
+		if (segment !== rawId && segment !== rawId.trim().replace(/^quartu:/, '')) {
+			warn(opts, `Warning: crontab segment "${rawId}" sanitized to "${segment}".`);
+		}
+		const taskName = quartuNativeId(segment);
+		const command = `remove user-crontab line tagged # quartu:${segment}`;
+		const args = ['crontab', '-l', '|', 'remove', `# quartu:${segment}`, '|', 'crontab', '-'];
+		if (dryRun) return { taskName, command, args };
+		const { uninstallPosixEntry } = await import('./posix.js');
+		info(opts, `Uninstalling ${taskName}…`);
+		await uninstallPosixEntry({ id: segment });
+		return { taskName, command, args };
+	}
+	throw new ConfigError(
+		`uninstall is supported on Windows, Linux, and macOS (got platform "${process.platform}").`
+	);
 }
 
 async function performInstall(
@@ -184,25 +245,10 @@ async function performInstall(
 ): Promise<InstallSummary> {
 	const { ConfigError, loadProjectConfig } = await import('./config.js');
 	const { defaultStatePath, loadState } = await import('./state.js');
+	const { resolveInstallConfigPath, resolveInstallJob, resolveCliEntry } = await import('./install.js');
 	const { dryRun } = input;
-	if (!dryRun && process.platform !== 'win32') {
-		throw new ConfigError('install is only supported on Windows (schtasks).');
-	}
 	const project = loadProjectConfig(opts.config);
 	const state = loadState(defaultStatePath());
-	const {
-		buildCreateArgs,
-		buildRunCommand,
-		createScheduledTask,
-		cronToSchtasks,
-		formatSchtasksCommand,
-		resolveCliEntry,
-		resolveInstallConfigPath,
-		resolveInstallJob,
-		sanitizeTaskSegment,
-		unsupportedCronMessage,
-		verifyScheduledTask
-	} = await import('./install.js');
 	const job = resolveInstallJob(input.id, { projectJobs: project?.config.jobs ?? [], state });
 	if (!job) {
 		throw new ConfigError(
@@ -212,9 +258,66 @@ async function performInstall(
 	const cronExpr = input.cron ?? job.cronExpr;
 	if (!cronExpr) {
 		throw new ConfigError(
-			`Job ${job.id} has no cron expression — pass --cron "<expr>" (daily/weekly/monthly/minutely).`
+			`Job ${job.id} has no cron expression — pass --cron "<expr>" (a 5-field cron expression).`
 		);
 	}
+	const configPath = resolveInstallConfigPath(opts.config, project?.path);
+
+	if (process.platform === 'linux' || process.platform === 'darwin') {
+		const {
+			buildPosixRunCommand,
+			cronToCrontab,
+			quartuNativeId,
+			renderManagedCrontabLine,
+			sanitizeQuartuSegment,
+			unsupportedPosixCronMessage
+		} = await import('./crontab.js');
+		const cron = cronToCrontab(cronExpr);
+		if (!cron) throw new ConfigError(unsupportedPosixCronMessage(cronExpr));
+		const segmentSource = input.name ?? job.id;
+		const segment = sanitizeQuartuSegment(segmentSource);
+		if (!segment) {
+			throw new ConfigError(`Refusing to install: id "${segmentSource}" has no usable segment.`);
+		}
+		if (segment !== segmentSource) {
+			warn(opts, `Warning: crontab segment "${segmentSource}" sanitized to "${segment}".`);
+		}
+		const taskName = quartuNativeId(segment);
+		const tr = buildPosixRunCommand({
+			nodePath: process.execPath,
+			cliEntry: resolveCliEntry(),
+			configPath,
+			id: job.id,
+			trigger: 'scheduled'
+		});
+		const line = renderManagedCrontabLine({ segment, cronExpr: cron, command: tr });
+		const command = line;
+		const args = ['crontab', '-'];
+		if (dryRun) {
+			return { id: job.id, cron, taskName, tr, schedule: cron, command, args, backend: 'crontab' };
+		}
+		const { installPosixEntry } = await import('./posix.js');
+		info(opts, `Installing ${taskName}…`);
+		const { verified } = await installPosixEntry({ segment, cronExpr: cron, command: tr });
+		if (!verified) warn(opts, `Warning: wrote ${taskName} but could not verify it by re-reading the crontab.`);
+		return { id: job.id, cron, taskName, tr, schedule: cron, command, args, backend: 'crontab', verified };
+	}
+
+	if (process.platform !== 'win32') {
+		throw new ConfigError(
+			`install is supported on Windows, Linux, and macOS (got platform "${process.platform}").`
+		);
+	}
+	const {
+		buildCreateArgs,
+		buildRunCommand,
+		createScheduledTask,
+		cronToSchtasks,
+		formatSchtasksCommand,
+		sanitizeTaskSegment,
+		unsupportedCronMessage,
+		verifyScheduledTask
+	} = await import('./install.js');
 	const schedule = cronToSchtasks(cronExpr);
 	if (!schedule) throw new ConfigError(unsupportedCronMessage(cronExpr));
 	const segmentSource = input.name ?? job.id;
@@ -226,7 +329,6 @@ async function performInstall(
 		warn(opts, `Warning: task name segment "${segmentSource}" sanitized to "${segment}".`);
 	}
 	const taskName = `\\Quartu\\${segment}`;
-	const configPath = resolveInstallConfigPath(opts.config, project?.path);
 	const tr = buildRunCommand({
 		nodePath: process.execPath,
 		cliEntry: resolveCliEntry(),
@@ -236,12 +338,12 @@ async function performInstall(
 	});
 	const args = buildCreateArgs({ taskName, tr, schedule });
 	const command = formatSchtasksCommand(args);
-	if (dryRun) return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args };
+	if (dryRun) return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, backend: 'schtasks' };
 	info(opts, `Installing ${taskName}…`);
 	await createScheduledTask(args);
 	const verified = await verifyScheduledTask(taskName);
 	if (!verified) warn(opts, `Warning: created ${taskName} but could not verify it with schtasks /query.`);
-	return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, verified };
+	return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, backend: 'schtasks', verified };
 }
 
 /* ---------- server-registry helpers (web parity) ---------- */
@@ -314,12 +416,12 @@ export function createProgram(): Command {
 	// ---------- init ----------
 	const initCmd = new Command('init')
 		.description(
-			'Write machine config (server URL, token, machine name); optionally scan Task Scheduler'
+			'Write machine config (server URL, token, machine name); optionally scan the native scheduler'
 		)
 		.option('--server <url>', 'Quartu server base URL')
 		.option('--token <token>', 'machine token')
 		.option('--name <machineName>', 'machine name')
-		.option('--from <source>', 'import source after init (task-scheduler)')
+		.option('--from <source>', 'import source after init (task-scheduler on Windows; crontab on Linux/macOS)')
 		.option('--force', 'overwrite existing config')
 		.option('--out <path>', 'write machine config to this path instead of the default');
 	addCommon(initCmd);
@@ -328,9 +430,15 @@ export function createProgram(): Command {
 		const { ConfigError, defaultUserConfigPath, parseMachineConfig, writeMachineConfig } =
 			await import('./config.js');
 		try {
-			if (options.from !== undefined && options.from !== 'task-scheduler') {
+			const supportedFrom =
+				process.platform === 'win32'
+					? ['task-scheduler']
+					: process.platform === 'linux' || process.platform === 'darwin'
+						? ['crontab']
+						: [];
+			if (options.from !== undefined && !supportedFrom.includes(String(options.from))) {
 				throw new ConfigError(
-					`Unsupported --from source: ${String(options.from)} (supported: task-scheduler)`
+					`Unsupported --from source: ${String(options.from)} (supported on this platform: ${supportedFrom.join(', ') || 'none — scan/sync are unavailable here'})`
 				);
 			}
 			const outPath = typeof options.out === 'string' ? options.out : undefined;
@@ -370,9 +478,9 @@ export function createProgram(): Command {
 			writeMachineConfig(targetPath, config);
 
 			let scanSummary: { count: number } | null = null;
-			if (options.from === 'task-scheduler') {
-				const { scanWindowsTasks } = await import('./scan-windows.js');
-				const jobs = await scanWindowsTasks();
+			if (options.from !== undefined) {
+				const { scanNativeTasks } = await import('./scan-native.js');
+				const jobs = await scanNativeTasks();
 				scanSummary = { count: jobs.length };
 			}
 
@@ -392,7 +500,7 @@ export function createProgram(): Command {
 				if (!opts.quiet) {
 					process.stdout.write(`Wrote machine config to ${targetPath}\n`);
 					if (scanSummary)
-						process.stdout.write(`Scanned ${scanSummary.count} Task Scheduler task(s).\n`);
+						process.stdout.write(`Scanned ${scanSummary.count} native-scheduler task(s).\n`);
 					process.stdout.write(`${formatDoctor(doctor)}\n`);
 				} else {
 					info(opts, `Wrote machine config to ${targetPath}`);
@@ -406,7 +514,7 @@ export function createProgram(): Command {
 
 	// ---------- doctor ----------
 	const doctorCmd = new Command('doctor').description(
-		'One-screen environment verdict: Node, config, schtasks, server, last sync'
+		'One-screen environment verdict: Node, config, native scheduler, server, last sync'
 	);
 	addCommon(doctorCmd);
 	doctorCmd.action(async (_options: unknown, cmd: Command) => {
@@ -428,15 +536,15 @@ export function createProgram(): Command {
 
 	// ---------- scan ----------
 	const scanCmd = new Command('scan')
-		.description('Discover Windows Task Scheduler tasks (read-only)')
+		.description('Discover native-scheduler Quartu entries (read-only)')
 		.option('--dry-run', 'accepted for symmetry; scan is already read-only');
 	addCommon(scanCmd);
 	scanCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		try {
-			info(opts, 'Scanning Task Scheduler…');
-			const { scanWindowsTasks } = await import('./scan-windows.js');
-			const jobs = await scanWindowsTasks();
+			const { nativeSchedulerLabel, scanNativeTasks } = await import('./scan-native.js');
+			info(opts, `Scanning ${nativeSchedulerLabel()}…`);
+			const jobs = await scanNativeTasks();
 			if (opts.json) {
 				printJson({ count: jobs.length, jobs });
 			} else if (!opts.quiet) {
@@ -456,7 +564,7 @@ export function createProgram(): Command {
 	// ---------- sync ----------
 	const syncCmd = new Command('sync')
 		.description(
-			'Heartbeat + push Task Scheduler snapshot to the registry; saves local state on success'
+			'Heartbeat + push native-scheduler snapshot to the registry; saves local state on success'
 		)
 		.option('--dry-run', 'show diff vs last sync without calling the server');
 	addCommon(syncCmd);
@@ -778,11 +886,11 @@ export function createProgram(): Command {
 
 	// ---------- install ----------
 	const installCmd = new Command('install')
-		.description('Create/replace a native \\Quartu\\ Task Scheduler entry that runs `quartu run <id>`')
+		.description('Create/replace a native Quartu scheduler entry that runs `quartu run <id>`')
 		.argument('<id>', 'project job id, snapshot nativeId, or name')
-		.option('--cron <expr>', 'schedule override (daily/weekly/monthly/minutely cron subset)')
-		.option('--name <label>', 'task name segment under \\Quartu\\ (default: job id)')
-		.option('--dry-run', 'print the schtasks command without executing it');
+		.option('--cron <expr>', 'schedule override (5-field cron; Windows subset or numeric crontab dialect)')
+		.option('--name <label>', 'native entry segment (default: job id)')
+		.option('--dry-run', 'print the native install command/line without executing it');
 	addCommon(installCmd);
 	installCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
@@ -809,48 +917,20 @@ export function createProgram(): Command {
 
 	// ---------- uninstall ----------
 	const uninstallCmd = new Command('uninstall')
-		.description('Delete the \\Quartu\\ Task Scheduler entry created by `quartu install` (never native/imported tasks)')
-		.argument('<id>', 'job id (or installed task segment) to remove from \\Quartu\\')
-		.option('--dry-run', 'print the schtasks command without executing it');
+		.description('Delete only the Quartu-managed native scheduler entry created by `quartu install`')
+		.argument('<id>', 'job id (or installed entry segment) to remove')
+		.option('--dry-run', 'print what would be removed without executing it');
 	addCommon(uninstallCmd);
 	uninstallCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
-			const { ConfigError } = await import('./config.js');
-			const {
-				buildDeleteArgs,
-				deleteScheduledTask,
-				formatSchtasksCommand,
-				isQuartuTaskName,
-				sanitizeTaskSegment
-			} = await import('./install.js');
-			const segment = sanitizeTaskSegment(id);
-			if (!segment) {
-				throw new ConfigError(`Refusing to uninstall: id "${id}" has no usable task name segment.`);
-			}
-			// Sanitization strips path separators, so the result can never escape
-			// the \Quartu\ namespace; assert anyway before touching schtasks.
-			const taskName = `\\Quartu\\${segment}`;
-			if (!isQuartuTaskName(taskName)) {
-				throw new ConfigError(`Refusing to uninstall "${taskName}": not a \\Quartu\\ task.`);
-			}
-			if (segment !== id) warn(opts, `Warning: task name segment "${id}" sanitized to "${segment}".`);
-			const args = buildDeleteArgs(taskName);
-			const command = formatSchtasksCommand(args);
-
+			const { taskName, command, args } = await performUninstall(opts, id, dryRun);
 			if (dryRun) {
 				if (opts.json) printJson({ dryRun: true, taskName, command, args });
 				else if (!opts.quiet) process.stdout.write(`[dry-run] Would run: ${command}\n`);
 				return;
 			}
-			if (process.platform !== 'win32') {
-				throw new ConfigError('uninstall is only supported on Windows (schtasks).');
-			}
-			info(opts, `Uninstalling ${taskName}…`);
-			// A missing task surfaces as SchtasksError -> exit 1 (documented):
-			// the requested end state was not reached, but this is not a usage error.
-			await deleteScheduledTask(taskName);
 			if (opts.json) printJson({ ok: true, dryRun: false, taskName, command, args });
 			else if (!opts.quiet) process.stdout.write(`Uninstalled ${taskName}.\n`);
 		} catch (e) {
@@ -862,7 +942,7 @@ export function createProgram(): Command {
 	// ---------- prune ----------
 	const pruneCmd = new Command('prune')
 		.description(
-			'Remove stale entries (no longer in Task Scheduler) from the local sync snapshot only'
+			'Remove stale entries (no longer in the native scheduler) from the local sync snapshot only'
 		)
 		.option('--dry-run', 'show stale entries without modifying state');
 	addCommon(pruneCmd);
@@ -878,8 +958,8 @@ export function createProgram(): Command {
 				else if (!opts.quiet) process.stdout.write('No local sync snapshot to prune.\n');
 				return;
 			}
-			const { scanWindowsTasks } = await import('./scan-windows.js');
-			const scanned = await scanWindowsTasks();
+			const { scanNativeTasks } = await import('./scan-native.js');
+			const scanned = await scanNativeTasks();
 			const present = new Set(scanned.map((j) => j.nativeId));
 			const stale = Object.keys(state.jobs)
 				.filter((id) => !present.has(id))
@@ -1163,7 +1243,7 @@ export function createProgram(): Command {
 		.option('--name <label>', 'display name (default: id)')
 		.option('--cwd <path>', 'working directory for the job')
 		.option('--env <key=value...>', 'environment entry, repeatable', (v: string, prev: string[] = []) => [...prev, v])
-		.option('--install', 'also create the \\Quartu\\<id> scheduled task (Windows)')
+		.option('--install', 'also create the native Quartu scheduler entry for this job')
 		.option('--sync', 'also sync to the registry after adding/installing')
 		.option('--force', 'overwrite an existing job with this id')
 		.option('--out <path>', 'project config path (default: .quartu.json walked up from cwd, else ./ .quartu.json)');
@@ -1387,11 +1467,11 @@ export function createProgram(): Command {
 	// ---------- delete ----------
 	const deleteCmd = new Command('delete')
 		.description(
-			'Delete a job: HTTP/registry jobs via the server; local project jobs from .quartu.json (--uninstall also removes the \\Quartu\\ task)'
+			'Delete a job: HTTP/registry jobs via the server; local project jobs from .quartu.json (--uninstall also removes the Quartu scheduler entry)'
 		)
 		.alias('rm')
 		.argument('<id>', 'server id, nativeId, project id, or name')
-		.option('--uninstall', 'with a local project job: also delete its \\Quartu\\<id> scheduled task')
+		.option('--uninstall', 'with a local project job: also delete its Quartu-managed native scheduler entry')
 		.option('--force', 'delete even an imported local/cloud registry row (it reappears on next sync/import)')
 		.option('--dry-run', 'print what would be deleted without changing anything');
 	addCommon(deleteCmd);
@@ -1413,19 +1493,15 @@ export function createProgram(): Command {
 			if (projectJob && project && local.force !== true) {
 				if (dryRun) {
 					if (opts.json) printJson({ dryRun: true, kind: 'project', id: projectJob.id, path: project.path, uninstall: local.uninstall === true });
-					else if (!opts.quiet) process.stdout.write(`[dry-run] Would remove ${projectJob.id} from ${project.path}${local.uninstall ? ` and uninstall \\Quartu\\${projectJob.id}` : ''}.\n`);
+					else if (!opts.quiet) process.stdout.write(`[dry-run] Would remove ${projectJob.id} from ${project.path}${local.uninstall ? ` and uninstall its Quartu scheduler entry` : ''}.\n`);
 					return;
 				}
 				removeProjectJob(project.path, projectJob.id);
 				info(opts, `Removed ${projectJob.id} from ${project.path}`);
 				let uninstalled = false;
 				if (local.uninstall) {
-					const { deleteScheduledTask, sanitizeTaskSegment } = await import('./install.js');
-					const segment = sanitizeTaskSegment(projectJob.id);
-					if (segment) {
-						await deleteScheduledTask(`\\Quartu\\${segment}`);
-						uninstalled = true;
-					}
+					await performUninstall(opts, projectJob.id, false);
+					uninstalled = true;
 				}
 				if (opts.json) printJson({ ok: true, kind: 'project', id: projectJob.id, path: project.path, uninstalled });
 				else if (!opts.quiet) {
