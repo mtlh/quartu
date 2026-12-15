@@ -223,10 +223,57 @@ export interface RegistryRunStats {
 	maxDurationMs: number | null;
 }
 
+/** One hourly/daily bucket of the run time series (mirror of RunSeriesBucket). */
+export interface RegistrySeriesBucket {
+	bucketStart: string;
+	runCount: number;
+	successCount: number;
+	failureCount: number;
+	successRate: number | null;
+	avgDurationMs: number | null;
+	maxDurationMs: number | null;
+}
+
+export interface RegistryRunSeries {
+	bucket: 'hour' | 'day';
+	windowDays: number;
+	buckets: RegistrySeriesBucket[];
+}
+
 export interface StatsResponse {
 	windowDays: number;
 	overview: RegistryRunStats;
 	perJob: Record<string, RegistryRunStats>;
+	/** Gap-filled series for the graphs (absent on older servers). */
+	series?: RegistryRunSeries;
+}
+
+/**
+ * Render values as a terminal sparkline (unicode blocks, null → '·').
+ * Pure helper so `show`/`status` trends are unit-testable.
+ */
+export function sparkline(
+	values: Array<number | null | undefined>,
+	opts: { min?: number; max?: number } = {}
+): string {
+	const blocks = '▁▂▃▄▅▆▇█';
+	const present = values.filter(
+		(v): v is number => typeof v === 'number' && Number.isFinite(v)
+	);
+	const min = opts.min ?? (present.length > 0 ? Math.min(...present) : 0);
+	const max = opts.max ?? (present.length > 0 ? Math.max(...present) : 1);
+	const span = max - min;
+	return values
+		.map((v) => {
+			if (typeof v !== 'number' || !Number.isFinite(v)) return '·';
+			if (span <= 0) return blocks[0];
+			const idx = Math.min(
+				blocks.length - 1,
+				Math.max(0, Math.round(((v - min) / span) * (blocks.length - 1)))
+			);
+			return blocks[idx];
+		})
+		.join('');
 }
 
 /** Versioned registry export document (GET /api/v1/export); header values never present. */
@@ -252,6 +299,8 @@ export interface JobDetail {
 	runs: RegistryRun[];
 	/** Trailing-30-day aggregates (absent on older servers). */
 	stats?: RegistryRunStats;
+	/** Gap-filled daily series for the graphs (absent on older servers). */
+	series?: RegistryRunSeries;
 	previews: string[];
 }
 
@@ -458,12 +507,23 @@ export class QuartuClient {
 		});
 	}
 
-	getStats(params: { days?: number; jobId?: string } = {}): Promise<StatsResponse> {
+	getStats(
+		params: { days?: number; jobId?: string; bucket?: 'hour' | 'day' } = {}
+	): Promise<StatsResponse> {
 		const qs = new URLSearchParams();
 		if (params.days !== undefined) qs.set('days', String(params.days));
 		if (params.jobId) qs.set('jobId', params.jobId);
+		if (params.bucket) qs.set('bucket', params.bucket);
 		const suffix = qs.toString() ? `?${qs.toString()}` : '';
 		return this.request<StatsResponse>(`/api/v1/stats${suffix}`);
+	}
+
+	/** Time series behind the graphs (GET /api/v1/stats with jobId/bucket). */
+	async getRunSeries(
+		params: { jobId?: string; days?: number; bucket?: 'hour' | 'day' } = {}
+	): Promise<RegistryRunSeries> {
+		const res = await this.getStats(params);
+		return res.series ?? { bucket: params.bucket ?? 'day', windowDays: res.windowDays, buckets: [] };
 	}
 
 	exportRegistry(): Promise<RegistryExport> {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -122,6 +123,15 @@
 			</code>. Cloud/HTTP jobs honour this flag immediately.
 		</span>
 	</form>
+</section>
+
+<section class="card" aria-labelledby="run-graphs">
+	<h2 id="run-graphs">Run graphs</h2>
+	<RunSeriesChart
+		series={data.series}
+		runs={data.runs}
+		durationLabel={job.target === 'http' ? 'Response time' : 'Duration'}
+	/>
 </section>
 
 <section class="card card--table" aria-labelledby="run-history">

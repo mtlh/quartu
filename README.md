@@ -1,7 +1,7 @@
 # Quartu
 
 A personal cron control plane: every local and cloud cron in one place instead of
-spread across Task Scheduler, crontabs, Cloudflare Cron Triggers and misc. services. Local machines can be Windows, Linux, or macOS.
+spread across Task Scheduler, crontabs, Cloudflare Cron Triggers and misc. services.
 
 Two pieces, one system:
 
@@ -24,7 +24,7 @@ See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rul
 - ✅ HTTP jobs beyond bare GET (migration `0005`, apply before deploying the Worker/web): per-job **method** (GET/POST/PUT/PATCH/DELETE/HEAD, default GET), optional **request body** (text sent as-is, max 16 KiB, https-only, stored in D1 and redacted on every read path like header values — only a "set" indicator is shown) and optional **expected exact status**. Defaults preserve the legacy semantics exactly (GET, no body, 2xx/3xx + body-prefix check). Arbitrary shell/container execution in the cloud remains a non-goal by platform design: Cloudflare Workers cannot run local commands, so cloud execution stays HTTP-only
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks on Windows (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 - ✅ Linux/macOS machines: `scan`/`sync`/`install`/`uninstall`/`doctor`/`run` work via the **user crontab** (the common denominator on both OSes). Quartu-owned lines are tagged `# quartu:<segment>` (registry `nativeId` `quartu:<segment>`); only tagged lines are discovered/replaced/removed, everything else in the crontab is untouched. systemd user timers / launchd are deliberate non-backends.
-- ✅ Governance & observability (migration `0006`): secret-free **audit trail** of registry mutations (Settings page + `GET /api/v1/audit`), hourly **run retention** in the `quartu-cron` Worker (`QUARTU_RUN_RETENTION_DAYS`, default 90, `0` disables; a job's latest run is never deleted), trailing-30-day **run statistics** (count / success rate / avg + max duration) on the overview, job page, run history, `quartu status`/`show` and `GET /api/v1/stats`, and versioned **registry export/import** (`GET /api/v1/export`, Settings download, `quartu export|import` — header values and commands excluded by design; import recreates HTTP jobs and honestly skips local/cloud rows). No Prometheus/OTel exporter: the JSON stats/audit APIs are the documented interface.
+- ✅ Governance & observability (migration `0006`): secret-free **audit trail** of registry mutations (Settings page + `GET /api/v1/audit`), hourly **run retention** in the `quartu-cron` Worker (`QUARTU_RUN_RETENTION_DAYS`, default 90, `0` disables; a job's latest run is never deleted), trailing-30-day **run statistics** (count / success rate / avg + max duration) on the overview, job page, run history, `quartu status`/`show` and `GET /api/v1/stats`, **per-cron time-series graphs** (response-time/duration per run + success rate per day over the last 30 days, hand-rolled SVG with a data-table fallback, on the job page and overview; hourly buckets via `?bucket=hour`; CLI `show`/`status` print sparkline trends), and versioned **registry export/import** (`GET /api/v1/export`, Settings download, `quartu export|import` — header values and commands excluded by design; import recreates HTTP jobs and honestly skips local/cloud rows). No Prometheus/OTel exporter: the JSON stats/audit APIs are the documented interface.
 
 ## Web app
 
@@ -59,9 +59,9 @@ no-login local demo). Machine tokens are created in **Settings** and shown once 
 
 ```sh
 cd cli && npm install && npm run build   # or: npx @mtlh/quartu (once published)
-node cli/dist/cli.js init --server https://your-quartu.example.com --token qt_... --name my-pc --from task-scheduler   # Windows; --from crontab on Linux/macOS
+node cli/dist/cli.js init --server https://your-quartu.example.com --token qt_... --name my-pc --from task-scheduler
 quartu doctor
-quartu scan          # preview discovered native-scheduler Quartu entries (read-only)
+quartu scan          # preview discovered Task Scheduler tasks (read-only)
 quartu sync          # push the snapshot to the registry
 quartu list --json
 quartu run <id>      # execute a job locally, capture output, report the run

@@ -27,6 +27,8 @@ export const load: PageServerLoad = async ({ params }) => {
 		mode: data.mode,
 		job,
 		stats,
+		// loadDashboard(jobId) scopes the series to this job (30d daily buckets).
+		series: data.series,
 		runs: data.runs.filter((r) => r.jobId === params.id),
 		machines: data.machines,
 		// Next-run preview computed from the cron expression (best effort; 370-day scan cap).
