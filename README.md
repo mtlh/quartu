@@ -7,7 +7,7 @@ Two pieces, one system:
 
 | Piece   | Where                                            | Role                                                                |
 | ------- | ------------------------------------------------ | ------------------------------------------------------------------- |
-| Web app | this repo (SvelteKit on Cloudflare Workers + D1) | Registry/dashboard: `/local`, `/cloud`, run history                 |
+| Web app | this repo (SvelteKit on Cloudflare Workers + D1) | Home `/`, dashboard `/overview`, `/local`, `/cloud`, run history    |
 | CLI     | [`cli/`](cli/README.md) — `@mtlh/quartu` on npm  | Setup-driven per machine: discover native crons, sync, run + report |
 
 Quartu is **registry-first**: the web app never executes commands on your machines.
@@ -18,9 +18,10 @@ See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rul
 ## Status
 
 - ✅ Phases 0–4: D1 schema + token auth + `/api/v1` sync API, dashboard (overview / local / cloud / runs / settings), CLI `init`/`doctor`/`scan`/`sync`/`list`/`run`/`install`/`uninstall`/`import-cloudflare`/`prune`, HTTP jobs executed by the `quartu-cron` Worker every minute, optional failure webhook (`QUARTU_ALERT_WEBHOOK_URL` secret)
-- ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/server/db.ts`)
+- ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/http-job.ts`, re-exported from `src/lib/server/db.ts`)
 - ✅ Extended cron dialect (web parser `src/lib/cron.ts` + CLI copy `cli/src/cron.ts`, kept in parity): 5 fields with JAN–DEC / SUN–SAT names anywhere a number is allowed, `@yearly`/`@annually`/`@monthly`/`@weekly`/`@daily`/`@midnight`/`@hourly` aliases, `?` in day-of-month/day-of-week, dom `L` / `<day>W`, dow `<weekday>L` / `<weekday>#<n>` — all running through matching, next-run previews (incl. timezone/DST) and CLI `install` normalisation. 6/7-field seconds/year forms stay explicitly rejected: execution granularity is 1 minute, so second-level schedules cannot be honoured honestly. Full matrix in [cli/README.md](cli/README.md#cron-expressions)
 - ✅ HTTP job options (migration `0004`, apply before deploying the Worker/web): per-job request **headers** (stored in D1, redacted on every read path, https-only), per-job fetch **timeout** (default 60s), optional **expected body prefix** for body-aware success, and idempotent **upsert-by-name** `add-http` (`--if-not-exists` to leave existing jobs untouched) for scripted setup/migrations
+- ✅ HTTP jobs beyond bare GET (migration `0005`, apply before deploying the Worker/web): per-job **method** (GET/POST/PUT/PATCH/DELETE/HEAD, default GET), optional **request body** (text sent as-is, max 16 KiB, https-only, stored in D1 and redacted on every read path like header values — only a "set" indicator is shown) and optional **expected exact status**. Defaults preserve the legacy semantics exactly (GET, no body, 2xx/3xx + body-prefix check). Arbitrary shell/container execution in the cloud remains a non-goal by platform design: Cloudflare Workers cannot run local commands, so cloud execution stays HTTP-only
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 
 ## Web app
@@ -104,14 +105,16 @@ Remember to set the GitHub OAuth secrets on the web Worker itself.
 ## Performance benchmarks (pulse-audit)
 
 This repo is gated by [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit):
-`.pulse.json` budgets the deployed web page (mobile, 3 runs, committed
-baseline in `.pulse/baseline.json`) and, via a `cli-startup` command action
-(`scripts/cli-bench.mjs`), the CLI's `--version`/`--help`/`doctor --help`/
-`list --json` startup medians and `cli/dist` size. `.pulse-self.json` is the
-actions-only config CI runs on every PR (`.github/workflows/pulse.yml`); the
-full web audit runs on push to `main`. Budgets are ceilings several times the
-measured medians (web LCP ~990 ms / JS ~53 KiB client-nav runtime with SSR
-first paint; CLI startup ~100 ms,
+`.pulse.json` budgets the deployed public pages (`/` home + `/login`, mobile,
+3 runs, committed baseline in `.pulse/baseline.json`) and, via four command
+actions (`scripts/cli-bench.mjs` suites), the full CLI surface — every
+command's `--help` and startup (`cli-help`), offline success paths
+(`cli-offline`), per-command error paths with asserted exit codes
+(`cli-errors`), and every `cli/dist` entry-chunk size (`cli-size`).
+`.pulse-self.json` is the actions-only config CI runs on every PR
+(`.github/workflows/pulse.yml`); the full web audit runs on push to `main`.
+Budgets are ceilings several times the measured medians (web LCP ~990 ms /
+JS ~53 KiB client-nav runtime with SSR first paint; CLI startup ~100 ms,
 `cli/dist` ~100 KiB at 0.2.0). Details, measured tables and update flow:
 [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -125,8 +128,9 @@ npx pulse audit                      # web + CLI vs baseline (needs Chrome)
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
 token can only sync/report for its own machine (plus single-owner registry reads and HTTP-job
-management); HTTP-job header values are stored in D1 (the cron Worker must send them) but are
-redacted on every API/UI/CLI read path and header-bearing jobs require https; local sync is metadata-only —
+management); HTTP-job header values **and request bodies** are stored in D1 (the cron Worker must
+send them) but are redacted on every API/UI/CLI read path (only a "set" indicator is shown) and
+header-/body-bearing jobs require https; local sync is metadata-only —
 job commands (only a SHA-256 fingerprint is uploaded) and run output never
 leave your machine, so the registry knows names/schedules/status but not what
 your jobs actually run; job commands are never pushed and executed remotely;

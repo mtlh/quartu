@@ -1,0 +1,95 @@
+<script lang="ts">
+	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import JobTable from '#lib/components/JobTable.svelte';
+	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
+</script>
+
+<svelte:head>
+	<title>Quartu — overview</title>
+</svelte:head>
+
+<h1 class="page-title">Overview</h1>
+<p class="subtitle">Every cron you own, in one place.</p>
+
+<DemoBanner mode={data.mode} />
+
+<div class="stats">
+	<div class="stat">
+		<div class="num">{data.counts.local}</div>
+		<div class="label">Local jobs</div>
+	</div>
+	<div class="stat">
+		<div class="num">{data.counts.cloud}</div>
+		<div class="label">Cloud jobs</div>
+	</div>
+	<div class="stat">
+		<div class="num" class:alert={data.counts.failed > 0}>{data.counts.failed}</div>
+		<div class="label">Failing now</div>
+	</div>
+	<div class="stat">
+		<div class="num">{data.counts.onlineMachines}/{data.machines.length}</div>
+		<div class="label">Machines online</div>
+	</div>
+</div>
+
+{#if data.failed.length > 0}
+	<section class="card card--table" aria-labelledby="needs-attention">
+		<h2 id="needs-attention">Needs attention</h2>
+		<JobTable jobs={data.failed} caption="Failing jobs" />
+	</section>
+{/if}
+
+<section class="card card--table" aria-labelledby="coming-up">
+	<h2 id="coming-up">Coming up</h2>
+	<JobTable jobs={data.upcoming} caption="Upcoming jobs" />
+</section>
+
+<section class="card card--table" aria-labelledby="machines">
+	<h2 id="machines">Machines</h2>
+	{#if data.machines.length === 0}
+		<p class="empty">
+			No machines registered. Create a token in Settings, then run <code>quartu init</code> on a machine.
+		</p>
+	{:else}
+		<!-- Scrollable regions must be keyboard-focusable. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Machines">
+			<table class="jobs">
+				<caption class="visually-hidden">Machines</caption>
+				<thead>
+					<tr>
+						<th scope="col">Machine</th>
+						<th scope="col">OS</th>
+						<th scope="col">CLI</th>
+						<th scope="col">Last seen</th>
+						<th scope="col">Status</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.machines as m (m.id)}
+						<tr>
+							<td>{m.name}</td>
+							<td class="mono">{m.os || '—'}</td>
+							<td class="mono">{m.cliVersion || '—'}</td>
+							<td>
+								{#if m.lastSeenAt}
+									<time datetime={dateTimeAttr(m.lastSeenAt)}>{formatDateTime(m.lastSeenAt)}</time>
+								{:else}
+									never
+								{/if}
+							</td>
+							<td>
+								<span class="badge {m.online ? 'ok' : 'off'}">
+									{m.online ? 'online' : 'offline'}
+								</span>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+</section>

@@ -45,3 +45,6 @@ Out of scope:
 - HSTS on HTTPS responses
 - Dependency audit in CI and weekly Dependabot updates
 - Wrangler local secret files (`.dev.vars*`) are gitignored
+- HTTP-job request headers and request bodies are stored in D1 because the `quartu-cron` Worker
+  must send them; both are treated as secrets — redacted on every API/UI/CLI read path (only a
+  "set" indicator is shown) and jobs carrying either require an `https://` URL

@@ -46,6 +46,14 @@
 						: 'Withheld — local commands are never synced to Quartu')}
 		</dd>
 		{#if job.target === 'http'}
+			<dt>Method</dt>
+			<dd class="mono">{job.method}</dd>
+			<dt>Expected status</dt>
+			<dd class="mono">{job.expectedStatus ?? 'any 2xx/3xx'}</dd>
+			{#if job.bodySet}
+				<dt>Body</dt>
+				<dd class="mono">set</dd>
+			{/if}
 			<dt>Timeout</dt>
 			<dd class="mono">{job.timeoutMs / 1000}s</dd>
 			{#if Object.keys(job.headers).length > 0}

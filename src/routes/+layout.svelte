@@ -9,7 +9,7 @@
 	let { children }: LayoutProps = $props();
 
 	const links = [
-		{ href: '/', label: 'Overview' },
+		{ href: '/overview', label: 'Overview' },
 		{ href: '/local', label: 'Local' },
 		{ href: '/cloud', label: 'Cloud' },
 		{ href: '/runs', label: 'Runs' },
@@ -58,8 +58,7 @@
 			{#each links as link (link.href)}
 				<a
 					href={resolve(link.href)}
-					aria-current={activePath === link.href ||
-					(link.href !== '/' && activePath.startsWith(link.href))
+					aria-current={activePath === link.href || activePath.startsWith(link.href + '/')
 						? 'page'
 						: undefined}
 				>

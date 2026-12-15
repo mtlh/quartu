@@ -22,6 +22,8 @@ export const actions: Actions = {
 			headers[trimmed.slice(0, sep).trim()] = trimmed.slice(sep + 1).trim();
 		}
 		const timeoutRaw = String(form.get('timeout') ?? '').trim();
+		const expectedStatusRaw = String(form.get('expectedStatus') ?? '').trim();
+		const bodyRaw = String(form.get('body') ?? '');
 		const input = {
 			name: String(form.get('name') ?? ''),
 			url: String(form.get('url') ?? ''),
@@ -29,7 +31,11 @@ export const actions: Actions = {
 			timezone: String(form.get('timezone') ?? 'UTC'),
 			headers,
 			...(timeoutRaw ? { timeoutSeconds: Number(timeoutRaw) } : {}),
-			expectBodyPrefix: String(form.get('expectBodyPrefix') ?? '').trim() || undefined
+			expectBodyPrefix: String(form.get('expectBodyPrefix') ?? '').trim() || undefined,
+			method: String(form.get('method') ?? '').trim() || undefined,
+			// Body is sent as-is (no trimming); empty means no body.
+			body: bodyRaw || undefined,
+			...(expectedStatusRaw ? { expectedStatus: Number(expectedStatusRaw) } : {})
 		};
 		const v = validateHttpJob(input);
 		if ('error' in v) return fail(400, { error: v.error });
