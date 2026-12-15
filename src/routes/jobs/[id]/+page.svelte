@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
@@ -93,7 +94,7 @@
 			<dd>{job.tags.join(', ')}</dd>{/if}
 	</dl>
 
-	<form class="btn-row" method="POST" action="?/toggle">
+	<form class="btn-row" method="POST" action="?/toggle" use:enhance>
 		<input type="hidden" name="enabled" value={String(!job.enabled)} />
 		<button class="btn secondary" type="submit">
 			{job.enabled ? 'Disable job' : 'Enable job'}

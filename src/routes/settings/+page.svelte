@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -39,7 +40,7 @@
 
 <section class="card" aria-labelledby="machine-tokens">
 	<h2 id="machine-tokens">Machine tokens</h2>
-	<form method="POST" action="?/createToken">
+	<form method="POST" action="?/createToken" use:enhance>
 		<div class="form-grid">
 			<label class="field" for="token-label">
 				Label
@@ -104,7 +105,7 @@
 
 <section class="card" aria-labelledby="session">
 	<h2 id="session">Session</h2>
-	<form method="POST" action="?/logout">
+	<form method="POST" action="?/logout" use:enhance>
 		<button class="btn secondary" type="submit">Log out</button>
 	</form>
 	<p class="hint">

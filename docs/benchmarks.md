@@ -21,21 +21,32 @@ baseline is tracked.
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
 were derived with `pulse init --from <url>` then reviewed/tightened by hand.
 
-Update (same day, #35 + baseline refresh): the web app now ships **zero
-client JS** (`csr = false` in `src/routes/+layout.ts` — the UI has no
-client-side interactivity; every page is SSR + native form posts). Local
-pulse medians went from JS 51.4 KiB / 16 requests / 58 KiB total /
-LCP 758 ms to JS 0 / 1 request / ~4.3 KiB / LCP ~637 ms on `/`, `/local`,
-`/cloud`, `/runs`, `/settings`. Production scores **100 performance /
-100 accessibility / 100 best-practices / 100 SEO** in Lighthouse, and —
-with `static/llms.txt` plus the ARD manifest at
-`src/routes/.well-known/ard.json` added in the baseline-refresh change —
-100 agentic-browsing locally (verified pre-deploy; the deployed audit is
-the post-merge `web` pulse job). The deployed-page budgets/baseline were
-tightened in that follow-up, not in #35 itself: the `web` pulse job
-audits production on push to main and races the deploy, so ceilings that
-the pre-deploy build would violate must not land in the same push as the
-deploy itself.
+History: #35 shipped **zero client JS** (`csr = false`) for a
+month — fastest possible first load, but every navigation was a full-page
+reload: white flash, scroll/focus reset and a heavy content shift between
+pages. That trade was reversed (`refactor/svelte-navigation`): CSR is
+back on and navigation is SvelteKit client-side routing. First paint is
+still SSR (inline CSS, system fonts, no images), so the 100-tier timing
+metrics hold — local production-build pulse medians (3 runs, mobile):
+LCP ~765 ms, FCP ~765 ms, TTFB ~23 ms, CLS 0, TBT ~51 ms, JS 52.9 KiB,
+17 requests, 59.9 KiB total, 0 console errors, 0 a11y violations — and a
+full local Lighthouse run scored **100 performance / 100 accessibility /
+100 best-practices / 100 SEO / 100 agentic-browsing** (repeat perf-only
+runs on the loaded dev box varied 96–100 on TBT; pulse's 3-run medians
+stayed well inside every 100-point threshold). In return, page changes
+swap `<main>` in place in the persistent shell: the old page stays until
+the new data is ready (hover-preloaded via
+`data-sveltekit-preload-data="hover"`), the nav marker reacts to the
+click before the URL commits (URL + content then commit together), form
+posts are `use:enhance`d, and `scrollbar-gutter: stable` stops width
+shifts between pages of different heights. No view-transition crossfade:
+its top-layer snapshot swallowed rapid second clicks in testing.
+Budgets/baseline were loosened back to (tightened versions of) the
+pre-zero-JS ceilings in the same change — the `web` pulse job audits
+production on push to main, where the old zero-JS page passes the looser
+ceilings trivially and the new page passes against the refreshed
+baseline, so either side of the deploy race is green. The deployed
+audit remains the post-merge `web` pulse job.
 
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
@@ -45,20 +56,23 @@ dashboard, which pulse cannot reach without a session (see follow-ups below).
 
 | Metric       | Measured |  Budget (max) | Regression |
 | ------------ | -------: | ------------: | ---------: |
-| LCP / FCP    |  ~960 ms |   1200 ms ea. |        20% |
-| TTFB         |   ~55 ms |        800 ms |        20% |
+| LCP / FCP    | ~960 ms† |   1200 ms ea. |        20% |
+| TTFB         |  ~55 ms† |        800 ms |        20% |
 | CLS          |        0 |          0.05 |        20% |
-| TBT          |   ~10 ms |        200 ms |       warn |
-| JavaScript   |      0 B |         4 KiB |        10% |
+| TBT          |   ~51 ms |        200 ms |       warn |
+| JavaScript   | 52.9 KiB |        60 KiB |        10% |
 | CSS / fonts  |  0 / 0 B | 100 / 300 KiB |       warn |
 | Images       |      0 B |      100000 B |        10% |
-| Total weight |  5.1 KiB |        16 KiB |       warn |
-| Requests     |        2 |             6 |      100%† |
+| Total weight | 59.9 KiB |       100 KiB |       warn |
+| Requests     |       17 |            24 |      100%† |
 | Third-party  |  0 B / 0 |             0 |       warn |
 | Failed reqs  |        0 |             0 |         0% |
 
-† Absolute ceiling is the gate: at a baseline of 2 requests the sign-in
-redirect chain, one extra request is +50%, so regression is 100%.
+† Timing baselines are the last deployed measurements (zero-JS era
+login page); size/request baselines are from the local production build
+of the CSR app (deterministic per commit, and the dashboard page is the
+heavier of the two). Absolute ceiling is the gate for requests: at a
+baseline of 17, one extra request is small, so regression stays 100%.
 
 The two debts frozen when these budgets were first set — `landmark-one-main`
 a11y ×1 (no `<main>`) and 1 CSP inline-style console error — were fixed by the

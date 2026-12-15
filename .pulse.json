@@ -25,7 +25,7 @@
 			"severity": "warn"
 		},
 		"js": {
-			"max": 4096,
+			"max": 61440,
 			"regression": 10
 		},
 		"css": {
@@ -43,12 +43,12 @@
 			"regression": 10
 		},
 		"total": {
-			"max": 16384,
+			"max": 102400,
 			"regression": 10,
 			"severity": "warn"
 		},
 		"requests": {
-			"max": 6,
+			"max": 24,
 			"regression": 100
 		},
 		"failedRequests": {

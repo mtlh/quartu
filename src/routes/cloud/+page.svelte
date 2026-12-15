@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
 	import type { PageProps } from './$types';
@@ -29,7 +30,7 @@
 
 <section class="card" aria-labelledby="new-http-job">
 	<h2 id="new-http-job">New HTTP job</h2>
-	<form method="POST" action="?/createHttpJob">
+	<form method="POST" action="?/createHttpJob" use:enhance>
 		<div class="form-group">
 			<h3 class="form-group-title">Destination</h3>
 			<div class="job-form-grid">
