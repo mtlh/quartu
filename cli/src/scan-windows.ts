@@ -1,10 +1,25 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { SyncJobInput } from './client.js';
+import { commandFingerprint, type SyncJobInput } from './client.js';
 
 const execFileAsync = promisify(execFile);
 
-export interface ScannedJob extends SyncJobInput {
+/**
+ * Local-only scan result. Carries the plaintext `command` because local
+ * execution (`quartu run`) needs it — it must never be put on the wire;
+ * use {@link toSyncJob} for the metadata-only upload shape.
+ */
+export interface ScannedJob {
+	nativeId: string;
+	name: string;
+	cronExpr: string | null;
+	timezone: string;
+	command: string;
+	enabled: boolean;
+	source: 'imported';
+	target: 'local';
+	nextRunAt: string | null;
+	lastStatus: string | null;
 	nativeSchedule: string;
 	scheduleType: string;
 	lastRunAt: string | null;
@@ -337,13 +352,14 @@ export async function scanWindowsTasks(): Promise<ScannedJob[]> {
 	return parseSchtasksCsv(stdout);
 }
 
+/** Metadata-only wire job: fingerprint replaces the plaintext command. */
 export function toSyncJob(job: ScannedJob): SyncJobInput {
 	return {
 		nativeId: job.nativeId,
 		name: job.name,
 		cronExpr: job.cronExpr,
 		timezone: job.timezone,
-		command: job.command,
+		commandFingerprint: commandFingerprint(job.command),
 		enabled: job.enabled,
 		source: 'imported',
 		target: 'local',

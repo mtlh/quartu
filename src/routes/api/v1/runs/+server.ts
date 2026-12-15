@@ -7,8 +7,7 @@ import { cloudflareEnv } from '#lib/server/platform';
 interface Body {
 	nativeId?: string;
 	exitCode?: number;
-	stdout?: string;
-	stderr?: string;
+	// No stdout/stderr fields: local run output is never uploaded or stored.
 	startedAt?: string;
 	finishedAt?: string;
 	trigger?: string;
@@ -31,12 +30,12 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: 'nativeId and numeric exitCode required' }, { status: 400 });
 	}
 	const now = new Date().toISOString();
+	// Metadata-only: local stdout/stderr are never accepted or stored, even
+	// if a client sends them in the body.
 	const runId = await recordRun(db, {
 		nativeId: body.nativeId,
 		machineId: verified.machineId,
 		exitCode: body.exitCode,
-		stdout: body.stdout ?? '',
-		stderr: body.stderr ?? '',
 		startedAt: body.startedAt ?? now,
 		finishedAt: body.finishedAt ?? now,
 		trigger: body.trigger ?? 'scheduled'
@@ -55,7 +54,6 @@ export const POST: RequestHandler = async ({ request }) => {
 					jobNativeId: body.nativeId,
 					runId,
 					exitCode: body.exitCode,
-					stderr: (body.stderr ?? '').slice(0, 2000),
 					at: body.finishedAt ?? now
 				}),
 				signal: AbortSignal.timeout(10_000)

@@ -30,7 +30,14 @@
 				<tr>
 					<td>
 						<a href={resolve('/jobs/[id]', { id: job.id })}>{job.name}</a><br />
-						<span class="mono muted">{job.url ?? job.command}</span>
+						<span class="mono muted">
+							{job.url ??
+								(job.command
+									? job.command
+									: job.commandFingerprint
+										? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
+										: 'command withheld — local only')}
+						</span>
 					</td>
 					<td class="mono">
 						{job.cronExpr ?? job.nativeSchedule ?? '—'}

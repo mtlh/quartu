@@ -17,6 +17,7 @@ interface JobRow {
 	cron_expr: string | null;
 	timezone: string;
 	command: string;
+	command_fingerprint: string | null;
 	url: string | null;
 	cwd: string | null;
 	native_schedule: string | null;
@@ -48,6 +49,7 @@ function rowToJob(r: JobRow): Job {
 		cronExpr: r.cron_expr,
 		timezone: r.timezone,
 		command: r.command,
+		commandFingerprint: r.command_fingerprint ?? null,
 		url: r.url,
 		cwd: r.cwd,
 		nativeSchedule: r.native_schedule,
@@ -285,16 +287,35 @@ export interface SyncJobInput {
 	name: string;
 	cronExpr: string | null;
 	timezone?: string | null;
-	command: string;
+	/**
+	 * @deprecated Legacy plaintext command (pre-metadata-only clients). Never
+	 * persisted: hashed in memory to `commandFingerprint` and discarded.
+	 */
+	command?: string | null;
+	/** SHA-256 hex of the local command — the only command data held server-side. */
+	commandFingerprint?: string | null;
 	enabled: boolean;
 	source?: string | null;
 	target?: string | null;
 	url?: string | null;
+	/** Ignored for local syncs (working dirs are local-only metadata). */
 	cwd?: string | null;
 	nativeSchedule?: string | null;
 	nextRunAt?: string | null;
 	lastStatus?: string | null;
 	tags?: string[] | null;
+}
+
+/**
+ * Resolve the fingerprint to store. A well-formed client fingerprint wins;
+ * a legacy plaintext command is hashed here and never written to the DB;
+ * anything else becomes null (never store unvalidated strings as commands).
+ */
+export function resolveCommandFingerprint(job: SyncJobInput): string | null {
+	const fp = job.commandFingerprint?.trim().toLowerCase();
+	if (fp && /^[0-9a-f]{64}$/.test(fp)) return fp;
+	if (typeof job.command === 'string' && job.command.length > 0) return hashToken(job.command);
+	return null;
 }
 
 export async function syncJobs(
@@ -311,10 +332,13 @@ export async function syncJobs(
 			.first<{ id: string }>();
 		const id = existing?.id ?? crypto.randomUUID();
 		const target = job.target === 'cloud' || job.target === 'http' ? job.target : 'local';
+		// Metadata-only: plaintext command + cwd are never persisted for local
+		// jobs (command column stays '', cwd NULL) — only the fingerprint.
+		const fingerprint = resolveCommandFingerprint(job);
 		if (existing) {
 			await db
 				.prepare(
-					`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command=?, url=?, cwd=?,
+					`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command='', command_fingerprint=?, url=?, cwd=NULL,
 					 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, updated_at=? WHERE id=?`
 				)
 				.bind(
@@ -322,9 +346,8 @@ export async function syncJobs(
 					target,
 					job.cronExpr,
 					job.timezone ?? 'UTC',
-					job.command,
+					fingerprint,
 					job.url ?? null,
-					job.cwd ?? null,
 					job.nativeSchedule ?? null,
 					job.enabled ? 1 : 0,
 					JSON.stringify(job.tags ?? []),
@@ -338,8 +361,8 @@ export async function syncJobs(
 			await db
 				.prepare(
 					`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-					 command, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					 command, command_fingerprint, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
 				)
 				.bind(
 					id,
@@ -350,9 +373,8 @@ export async function syncJobs(
 					job.nativeId,
 					job.cronExpr,
 					job.timezone ?? 'UTC',
-					job.command,
+					fingerprint,
 					job.url ?? null,
-					job.cwd ?? null,
 					job.nativeSchedule ?? null,
 					job.enabled ? 1 : 0,
 					JSON.stringify(job.tags ?? []),
@@ -413,7 +435,7 @@ export async function syncCloudJobs(db: D1Database, jobs: SyncJobInput[]): Promi
 					job.name,
 					job.cronExpr,
 					job.timezone ?? 'UTC',
-					job.command ?? '',
+					'',
 					job.enabled ? 1 : 0,
 					job.nextRunAt ?? null,
 					now,
@@ -433,7 +455,7 @@ export async function syncCloudJobs(db: D1Database, jobs: SyncJobInput[]): Promi
 					job.nativeId,
 					job.cronExpr,
 					job.timezone ?? 'UTC',
-					job.command ?? '',
+					'',
 					job.enabled ? 1 : 0,
 					job.nextRunAt ?? null,
 					now,
@@ -463,8 +485,9 @@ export async function recordRun(
 		nativeId: string;
 		machineId: string | null;
 		exitCode: number;
-		stdout: string;
-		stderr: string;
+		/** Accepted for caller compatibility, deliberately never persisted. */
+		stdout?: string;
+		stderr?: string;
 		startedAt: string;
 		finishedAt: string;
 		trigger: string;
@@ -493,8 +516,10 @@ export async function recordRun(
 			input.finishedAt,
 			input.exitCode,
 			input.trigger,
-			input.stdout.slice(0, 8000),
-			input.stderr.slice(0, 8000),
+			// Local run output never leaves the machine (metadata-only):
+			// stored empty even if a client sends it.
+			'',
+			'',
 			now
 		)
 		.run();

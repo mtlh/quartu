@@ -1,4 +1,14 @@
+import { createHash } from 'node:crypto';
 import { CLI_VERSION, machineOsLabel } from './config.js';
+
+/**
+ * SHA-256 fingerprint of a local job command. This is the ONLY thing about
+ * the command that ever leaves the machine: the server can detect that the
+ * command changed without learning what it is (paths, args, inline secrets).
+ */
+export function commandFingerprint(command: string): string {
+	return createHash('sha256').update(command).digest('hex');
+}
 
 export interface MeResponse {
 	ok: boolean;
@@ -15,12 +25,17 @@ export interface HeartbeatResponse {
 	machineId: string;
 }
 
+/**
+ * Wire shape for POST /api/v1/sync. Metadata-only by design: there is
+ * deliberately no `command` (or `cwd`) field — the plaintext command never
+ * leaves the machine, only its SHA-256 fingerprint.
+ */
 export interface SyncJobInput {
 	nativeId: string;
 	name: string;
 	cronExpr: string | null;
 	timezone: string;
-	command: string;
+	commandFingerprint: string | null;
 	enabled: boolean;
 	source: 'imported';
 	target: 'local';
@@ -60,11 +75,13 @@ export interface CloudSyncResponse {
 	jobIds: Record<string, string>;
 }
 
+/**
+ * Wire shape for POST /api/v1/runs. Deliberately metadata-only: stdout/stderr
+ * are captured and shown locally by `quartu run` but never uploaded.
+ */
 export interface RunReportRequest {
 	nativeId: string;
 	exitCode: number;
-	stdout: string;
-	stderr: string;
 	startedAt: string;
 	finishedAt: string;
 	trigger: 'manual' | 'scheduled';

@@ -2,7 +2,12 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import pc from 'picocolors';
-import { QuartuApiError, QuartuClient, heartbeatPayload } from './client.js';
+import {
+	commandFingerprint,
+	QuartuApiError,
+	QuartuClient,
+	heartbeatPayload
+} from './client.js';
 import {
 	CLI_VERSION,
 	ConfigError,
@@ -270,24 +275,37 @@ async function main(): Promise<void> {
 			// unless an installed \Quartu\ wrapper task already covers them.
 			const project = loadProjectConfig(opts.config);
 			const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
-			const projectJobs = (project?.config.jobs ?? [])
-				.filter((j) => !covered.has(j.id) && !covered.has(j.name))
-				.map((j) => ({
-					nativeId: j.id,
-					name: j.name,
-					cronExpr: j.cron,
-					timezone: localTimeZone(),
-					command: j.cmd,
-					enabled: true,
-					source: 'imported' as const,
-					target: 'local' as const,
-					nextRunAt: null,
-					lastStatus: null
-				}));
-			const scanned = [...scannedTasks.map(toSyncJob), ...projectJobs];
+			// Local snapshot keeps plaintext commands (state.json only, for
+			// `quartu run`); the wire payload is built from it by stripping
+			// `command` and keeping only its fingerprint — see below.
+			const localJobs: StateJobSnapshot[] = [
+				...scannedTasks.map((t) => ({ ...toSyncJob(t), command: t.command })),
+				...(project?.config.jobs ?? [])
+					.filter((j) => !covered.has(j.id) && !covered.has(j.name))
+					.map((j) => ({
+						nativeId: j.id,
+						name: j.name,
+						cronExpr: j.cron,
+						timezone: localTimeZone(),
+						commandFingerprint: commandFingerprint(j.cmd),
+						command: j.cmd,
+						enabled: true,
+						source: 'imported' as const,
+						target: 'local' as const,
+						nextRunAt: null,
+						lastStatus: null
+					}))
+			];
+			// Metadata-only upload: `command` never leaves this machine.
+			const scanned = localJobs.map(({ command: localCommand, ...wire }) => ({
+				...wire,
+				commandFingerprint:
+					wire.commandFingerprint ??
+					(localCommand ? commandFingerprint(localCommand) : null)
+			}));
 			const statePath = defaultStatePath();
 			const prev = loadState(statePath);
-			const diff = diffJobs(prev, scanned as StateJobSnapshot[]);
+			const diff = diffJobs(prev, localJobs);
 
 			if (dryRun) {
 				if (opts.json) {
@@ -315,7 +333,7 @@ async function main(): Promise<void> {
 			info(opts, `Syncing ${scanned.length} job(s)…`);
 			const res = await client.sync({ machine, jobs: scanned });
 
-			const newState = snapshotState(scanned as StateJobSnapshot[], {
+			const newState = snapshotState(localJobs, {
 				machineId: res.machineId || hb.machineId,
 				jobIds: res.jobIds ?? {},
 				serverUrl: config.serverUrl
@@ -417,7 +435,7 @@ async function main(): Promise<void> {
 					id: j.nativeId,
 					name: j.name,
 					cron: j.cronExpr,
-					command: j.command,
+					command: j.command ?? '',
 					enabled: j.enabled,
 					source: 'sync'
 				});
@@ -486,11 +504,11 @@ async function main(): Promise<void> {
 			if (config) {
 				try {
 					const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+					// Metadata-only report: exit code + timing, never stdout/stderr
+					// (those are shown locally below and stay on this machine).
 					const report = await client.postRun({
 						nativeId: job.id,
 						exitCode: result.exitCode,
-						stdout: result.stdout,
-						stderr: result.stderr,
 						startedAt: result.startedAt,
 						finishedAt: result.finishedAt,
 						trigger

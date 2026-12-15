@@ -44,13 +44,27 @@ export const POST: RequestHandler = async ({ request }) => {
 		body.machine.cliVersion ?? ''
 	);
 	if (!verified.machineId) await bindTokenToMachine(db, verified.tokenId, machineId);
-	// Server forces the local/imported shape: a machine token can never
-	// register cloud/HTTP (server-executed) jobs or forge url/source fields.
+	// Server forces the local/imported shape from an explicit allowlist: a
+	// machine token can never register cloud/HTTP (server-executed) jobs or
+	// forge url/source/cwd/tags fields. `command` is passed only so legacy
+	// clients' plaintext can be hashed server-side and discarded (see
+	// resolveCommandFingerprint) — current clients send only the fingerprint.
 	const forcedJobs = body.jobs.map((job) => ({
-		...job,
+		nativeId: job.nativeId,
+		name: job.name,
+		cronExpr: job.cronExpr ?? null,
+		timezone: job.timezone ?? null,
+		commandFingerprint: job.commandFingerprint ?? null,
+		command: typeof job.command === 'string' ? job.command : '',
+		enabled: job.enabled ?? false,
 		target: 'local',
 		source: 'imported',
-		url: null
+		url: null,
+		cwd: null,
+		nativeSchedule: job.nativeSchedule ?? null,
+		nextRunAt: job.nextRunAt ?? null,
+		lastStatus: job.lastStatus ?? null,
+		tags: []
 	}));
 	const jobIds = await syncJobs(db, machineId, forcedJobs);
 	return json({ machineId, jobIds, accepted: body.jobs.length });
