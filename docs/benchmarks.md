@@ -119,8 +119,9 @@ balloon unseen. `npm run bench:cli` runs `--suite all`.
 † Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
 start alone measures ~90 ms there); CI runners are faster. Timings drift
 with machine load; the budgets, not the medians, are the contract.
-‡ `doctor`/`scan` probe `schtasks /query` on Windows (seconds there,
-instant off-Windows); they are sampled 3× and budgeted as warnings.
+‡ `doctor`/`scan` probe `schtasks /query` on Windows (seconds there);
+off-Windows `scan` exits 2 by design (asserted per-platform) and
+`doctor` warns on schtasks. Both are sampled 3×, budgeted as warnings.
 
 `--version`/`--help` (and now every subcommand `--help`) staying near
 bare-Node startup is the point: the

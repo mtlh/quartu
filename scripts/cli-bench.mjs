@@ -143,7 +143,13 @@ const offlineCases = [
 	{ metric: 'pruneDryRunMs', args: ['prune', '--dry-run', '--json'] },
 	{ metric: 'pruneMs', args: ['prune', '--json'] },
 	// Slow only where schtasks exists (Windows): fewer samples, loose budgets.
-	{ metric: 'scanMs', args: ['scan', '--json'], samples: 3 },
+	// Off Windows scanWindowsTasks throws by design -> exit 2, asserted as such.
+	{
+		metric: 'scanMs',
+		args: ['scan', '--json'],
+		samples: 3,
+		expectStatus: process.platform === 'win32' ? 0 : 2
+	},
 	{ metric: 'doctorExecMs', args: ['doctor', '--json'], samples: 3, expectStatus: 2 }
 ];
 
