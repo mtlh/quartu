@@ -71,16 +71,31 @@ Full CLI docs, exit codes and security notes: [cli/README.md](cli/README.md).
 
 ## Deploying
 
-Web app: build command `npm run build`, deploy `npx wrangler deploy` (or Cloudflare's
-Git integration / Workers Builds). Cron Worker (HTTP job executor, separate deploy):
+Releases are automatic: merging to `main` runs
+[`.github/workflows/release.yml`](.github/workflows/release.yml), which
 
-```sh
-npx wrangler deploy -c workers/cron/wrangler.jsonc
-```
+- **npm:** publishes `@mtlh/quartu` when `cli/` code changes — **minor bump by
+  default** (`0.1.0` → `0.2.0` → …), with the bump committed back to `main`.
+  Contract-breaking **major** cuts are manual: Actions → Release → Run workflow
+  with `bump=major`, or set an unpublished version in `cli/package.json` +
+  `CLI_VERSION` in `cli/src/config.ts` and merge (unpublished versions release
+  as-is), or push a matching `cli-v<version>` tag.
+- **Cloudflare:** applies D1 migrations (`--remote`), builds and deploys the web
+  Worker when web inputs change, and deploys `quartu-cron` when `workers/cron/**`
+  changes. Manual fallback: `npm run build && npx wrangler deploy` and
+  `npx wrangler deploy -c workers/cron/wrangler.jsonc`.
 
-Remember to apply D1 migrations and set the GitHub OAuth secrets on the web
-Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
-`NPM_TOKEN` repo secret and push a `cli-v<version>` tag (`.github/workflows/release-cli.yml`).
+Required repository secrets (the workflow fails loudly naming any missing):
+
+- `NPM_TOKEN` — npm automation token with publish rights to the `@mtlh` scope
+- `CLOUDFLARE_API_TOKEN` — account token with Workers Scripts Edit, Workers
+  Assets Edit, and D1 Edit (Account resource)
+- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account id
+
+Keep the GitHub Action as the only automatic production deployer: if Workers
+Builds Git integration auto-deploys on push too, disable it in the dashboard
+(Workers & Pages → quartu → Settings → Builds) to avoid double deploys.
+Remember to set the GitHub OAuth secrets on the web Worker itself.
 
 ## Performance benchmarks (pulse-audit)
 
