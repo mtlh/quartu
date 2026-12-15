@@ -2,12 +2,14 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import pc from 'picocolors';
-// Only the version is imported statically: config (Zod), client and state
-// load lazily inside each action, so `--version`/`--help` never pay for them
-// (see scripts/cli-bench.mjs). Error helpers below duck-type on `name`
-// (ConfigError/QuartuApiError) instead of instanceof for the same reason.
+// Only the version is imported statically: config (Zod), client, state and
+// cron validation load lazily inside each action, so `--version`/`--help`
+// never pay for them (see scripts/cli-bench.mjs). Error helpers below
+// duck-type on `name` (ConfigError/QuartuApiError) instead of instanceof.
 import { CLI_VERSION } from './version.js';
-import type { StateJobSnapshot } from './state.js';
+import type { QuartuClient, RegistryJob } from './client.js';
+import type { ProjectJob } from './config.js';
+import type { StateDiff, StateJobSnapshot } from './state.js';
 
 interface GlobalOpts {
 	config?: string;
@@ -90,11 +92,204 @@ async function promptMissing(
 	}
 }
 
+/* ---------- shared executors (sync/install cmd + `add --sync/--install`) ---------- */
+
+interface SyncSummary {
+	dryRun: boolean;
+	diff: StateDiff;
+	scanned: number;
+	machineId?: string;
+	accepted?: number;
+	jobIds?: Record<string, string>;
+}
+
+async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSummary> {
+	const { loadMachineConfig, loadProjectConfig } = await import('./config.js');
+	const { commandFingerprint, QuartuClient, heartbeatPayload } = await import('./client.js');
+	const { defaultStatePath, diffJobs, loadState, saveState, snapshotState } =
+		await import('./state.js');
+	const config = loadMachineConfig(opts.config);
+	info(opts, 'Scanning Task Scheduler (opt-in \\Quartu\\ tasks only)…');
+	const { scanWindowsTasks, toSyncJob, localTimeZone } = await import('./scan-windows.js');
+	const scannedTasks = await scanWindowsTasks();
+	const project = loadProjectConfig(opts.config);
+	const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
+	const localJobs: StateJobSnapshot[] = [
+		...scannedTasks.map((t) => ({ ...toSyncJob(t), command: t.command })),
+		...(project?.config.jobs ?? [])
+			.filter((j) => !covered.has(j.id) && !covered.has(j.name))
+			.map((j) => ({
+				nativeId: j.id,
+				name: j.name,
+				cronExpr: j.cron,
+				timezone: localTimeZone(),
+				commandFingerprint: commandFingerprint(j.cmd),
+				command: j.cmd,
+				enabled: true,
+				source: 'imported' as const,
+				target: 'local' as const,
+				nextRunAt: null,
+				lastStatus: null
+			}))
+	];
+	const scanned = localJobs.map(({ command: localCommand, ...wire }) => ({
+		...wire,
+		commandFingerprint:
+			wire.commandFingerprint ?? (localCommand ? commandFingerprint(localCommand) : null)
+	}));
+	const statePath = defaultStatePath();
+	const prev = loadState(statePath);
+	const diff = diffJobs(prev, localJobs);
+	if (dryRun) return { dryRun: true, diff, scanned: scanned.length };
+
+	const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+	const machine = heartbeatPayload(config.machineName);
+	info(opts, 'Sending heartbeat…');
+	const hb = await client.heartbeat(machine);
+	info(opts, `Syncing ${scanned.length} job(s)…`);
+	const res = await client.sync({ machine, jobs: scanned });
+	saveState(
+		snapshotState(localJobs, {
+			machineId: res.machineId || hb.machineId,
+			jobIds: res.jobIds ?? {},
+			serverUrl: config.serverUrl
+		}),
+		statePath
+	);
+	return {
+		dryRun: false,
+		diff,
+		scanned: scanned.length,
+		machineId: res.machineId,
+		accepted: res.accepted,
+		jobIds: res.jobIds
+	};
+}
+
+interface InstallSummary {
+	id: string;
+	cron: string;
+	taskName: string;
+	tr: string;
+	schedule: unknown;
+	command: string;
+	args: string[];
+	verified?: boolean;
+}
+
+async function performInstall(
+	opts: GlobalOpts,
+	input: { id: string; cron?: string; name?: string; dryRun: boolean }
+): Promise<InstallSummary> {
+	const { ConfigError, loadProjectConfig } = await import('./config.js');
+	const { defaultStatePath, loadState } = await import('./state.js');
+	const { dryRun } = input;
+	if (!dryRun && process.platform !== 'win32') {
+		throw new ConfigError('install is only supported on Windows (schtasks).');
+	}
+	const project = loadProjectConfig(opts.config);
+	const state = loadState(defaultStatePath());
+	const {
+		buildCreateArgs,
+		buildRunCommand,
+		createScheduledTask,
+		cronToSchtasks,
+		formatSchtasksCommand,
+		resolveCliEntry,
+		resolveInstallConfigPath,
+		resolveInstallJob,
+		sanitizeTaskSegment,
+		unsupportedCronMessage,
+		verifyScheduledTask
+	} = await import('./install.js');
+	const job = resolveInstallJob(input.id, { projectJobs: project?.config.jobs ?? [], state });
+	if (!job) {
+		throw new ConfigError(
+			`Job not found locally: ${input.id} (check .quartu.json or run \`quartu sync\` first)`
+		);
+	}
+	const cronExpr = input.cron ?? job.cronExpr;
+	if (!cronExpr) {
+		throw new ConfigError(
+			`Job ${job.id} has no cron expression — pass --cron "<expr>" (daily/weekly/monthly/minutely).`
+		);
+	}
+	const schedule = cronToSchtasks(cronExpr);
+	if (!schedule) throw new ConfigError(unsupportedCronMessage(cronExpr));
+	const segmentSource = input.name ?? job.id;
+	const segment = sanitizeTaskSegment(segmentSource);
+	if (!segment) {
+		throw new ConfigError(`Refusing to install: id "${segmentSource}" has no usable task name segment.`);
+	}
+	if (segment !== segmentSource) {
+		warn(opts, `Warning: task name segment "${segmentSource}" sanitized to "${segment}".`);
+	}
+	const taskName = `\\Quartu\\${segment}`;
+	const configPath = resolveInstallConfigPath(opts.config, project?.path);
+	const tr = buildRunCommand({
+		nodePath: process.execPath,
+		cliEntry: resolveCliEntry(),
+		configPath,
+		id: job.id,
+		trigger: 'scheduled'
+	});
+	const args = buildCreateArgs({ taskName, tr, schedule });
+	const command = formatSchtasksCommand(args);
+	if (dryRun) return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args };
+	info(opts, `Installing ${taskName}…`);
+	await createScheduledTask(args);
+	const verified = await verifyScheduledTask(taskName);
+	if (!verified) warn(opts, `Warning: created ${taskName} but could not verify it with schtasks /query.`);
+	return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, verified };
+}
+
+/* ---------- server-registry helpers (web parity) ---------- */
+
+async function registryClient(opts: GlobalOpts): Promise<QuartuClient> {
+	const { loadMachineConfig } = await import('./config.js');
+	const { QuartuClient } = await import('./client.js');
+	const config = loadMachineConfig(opts.config);
+	return new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+}
+
+/** Resolve a user reference (server id, nativeId or name) against the registry. */
+async function resolveServerJob(client: QuartuClient, ref: string): Promise<RegistryJob | null> {
+	const { jobs } = await client.listJobs();
+	return (
+		jobs.find((j) => j.id === ref) ??
+		jobs.find((j) => j.nativeId !== null && j.nativeId === ref) ??
+		jobs.find((j) => j.name === ref) ??
+		null
+	);
+}
+
+function fmtDate(d: string | null): string {
+	if (!d) return '—';
+	const date = new Date(d);
+	return Number.isNaN(date.getTime()) ? d : date.toLocaleString();
+}
+
+function jobStatus(j: RegistryJob): string {
+	if (!j.enabled) return 'disabled';
+	return j.lastStatus ?? 'unknown';
+}
+
+function formatRegistryJob(j: RegistryJob): string {
+	const schedule = j.cronExpr ?? j.nativeSchedule ?? '—';
+	const cmd = j.url ?? (j.commandFingerprint ? `sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld');
+	return (
+		`${pad(j.name, 28)} ${pad(jobStatus(j), 9)} ${pad(schedule, 22)} ${pad(j.timezone, 14)} ` +
+		`${pad(j.machineName ?? j.source, 18)} next: ${j.enabled ? fmtDate(j.nextRunAt) : '—'} last: ${fmtDate(j.lastRunAt)} ${cmd.slice(0, 60)}`
+	);
+}
+
 async function main(): Promise<void> {
 	const program = new Command();
 	program
 		.name('quartu')
-		.description('Quartu CLI — discover local cron jobs and sync them to your Quartu registry.')
+		.description(
+			'Quartu CLI — the web registry from the terminal: set up local + HTTP (web) crons, sync, list/show/status, run history.'
+		)
 		.version(CLI_VERSION)
 		.option('-c, --config <path>', 'config file (machine or project .quartu.json)')
 		.option('--json', 'machine-readable JSON to stdout (progress to stderr)')
@@ -253,94 +448,36 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
-			const { loadMachineConfig, loadProjectConfig } = await import('./config.js');
-			const { commandFingerprint, QuartuClient, heartbeatPayload } = await import('./client.js');
-			const { defaultStatePath, diffJobs, loadState, saveState, snapshotState } =
-				await import('./state.js');
-			const config = loadMachineConfig(opts.config);
-			info(opts, 'Scanning Task Scheduler (opt-in \\Quartu\\ tasks only)…');
-			const { scanWindowsTasks, toSyncJob, localTimeZone } = await import('./scan-windows.js');
-			const scannedTasks = await scanWindowsTasks();
-			// Project jobs (.quartu.json) are opt-in definitions too: sync them
-			// unless an installed \Quartu\ wrapper task already covers them.
-			const project = loadProjectConfig(opts.config);
-			const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
-			// Local snapshot keeps plaintext commands (state.json only, for
-			// `quartu run`); the wire payload is built from it by stripping
-			// `command` and keeping only its fingerprint — see below.
-			const localJobs: StateJobSnapshot[] = [
-				...scannedTasks.map((t) => ({ ...toSyncJob(t), command: t.command })),
-				...(project?.config.jobs ?? [])
-					.filter((j) => !covered.has(j.id) && !covered.has(j.name))
-					.map((j) => ({
-						nativeId: j.id,
-						name: j.name,
-						cronExpr: j.cron,
-						timezone: localTimeZone(),
-						commandFingerprint: commandFingerprint(j.cmd),
-						command: j.cmd,
-						enabled: true,
-						source: 'imported' as const,
-						target: 'local' as const,
-						nextRunAt: null,
-						lastStatus: null
-					}))
-			];
-			// Metadata-only upload: `command` never leaves this machine.
-			const scanned = localJobs.map(({ command: localCommand, ...wire }) => ({
-				...wire,
-				commandFingerprint:
-					wire.commandFingerprint ??
-					(localCommand ? commandFingerprint(localCommand) : null)
-			}));
-			const statePath = defaultStatePath();
-			const prev = loadState(statePath);
-			const diff = diffJobs(prev, localJobs);
-
+			const r = await performSync(opts, dryRun);
 			if (dryRun) {
 				if (opts.json) {
-					printJson({ dryRun: true, diff, scanned: scanned.length });
+					printJson({ dryRun: true, diff: r.diff, scanned: r.scanned });
 				} else if (!opts.quiet) {
 					process.stdout.write(`Dry run — no server calls made.\n`);
 					process.stdout.write(
-						`  added:   ${diff.added.length}${diff.added.length ? ` (${diff.added.join(', ')})` : ''}\n`
+						`  added:   ${r.diff.added.length}${r.diff.added.length ? ` (${r.diff.added.join(', ')})` : ''}\n`
 					);
 					process.stdout.write(
-						`  changed: ${diff.changed.length}${diff.changed.length ? ` (${diff.changed.join(', ')})` : ''}\n`
+						`  changed: ${r.diff.changed.length}${r.diff.changed.length ? ` (${r.diff.changed.join(', ')})` : ''}\n`
 					);
 					process.stdout.write(
-						`  removed: ${diff.removed.length}${diff.removed.length ? ` (${diff.removed.join(', ')})` : ''}\n`
+						`  removed: ${r.diff.removed.length}${r.diff.removed.length ? ` (${r.diff.removed.join(', ')})` : ''}\n`
 					);
-					process.stdout.write(`  unchanged: ${diff.unchanged}\n`);
+					process.stdout.write(`  unchanged: ${r.diff.unchanged}\n`);
 				}
 				return;
 			}
-
-			const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
-			const machine = heartbeatPayload(config.machineName);
-			info(opts, 'Sending heartbeat…');
-			const hb = await client.heartbeat(machine);
-			info(opts, `Syncing ${scanned.length} job(s)…`);
-			const res = await client.sync({ machine, jobs: scanned });
-
-			const newState = snapshotState(localJobs, {
-				machineId: res.machineId || hb.machineId,
-				jobIds: res.jobIds ?? {},
-				serverUrl: config.serverUrl
-			});
-			saveState(newState, statePath);
-
 			if (opts.json) {
 				printJson({
 					ok: true,
-					machineId: res.machineId,
-					accepted: res.accepted,
-					jobIds: res.jobIds,
-					diff
+					machineId: r.machineId,
+					accepted: r.accepted,
+					jobIds: r.jobIds,
+					diff: r.diff
 				});
 			} else if (!opts.quiet) {
 				process.stdout.write(
-					`Synced ${res.accepted} job(s) (machine ${res.machineId}). +${diff.added.length} ~${diff.changed.length} -${diff.removed.length} unchanged ${diff.unchanged}\n`
+					`Synced ${r.accepted} job(s) (machine ${r.machineId}). +${r.diff.added.length} ~${r.diff.changed.length} -${r.diff.removed.length} unchanged ${r.diff.unchanged}\n`
 				);
 			}
 		} catch (e) {
@@ -399,55 +536,105 @@ async function main(): Promise<void> {
 
 	// ---------- list ----------
 	const listCmd = new Command('list')
-		.description('List jobs from project config + last sync snapshot (local, works offline)')
-		.option('--local', 'local jobs only (the default in v1)');
+		.description(
+			'List jobs: server registry by default (web /local + /cloud views); --offline = local project + snapshot'
+		)
+		.option('--local', 'local jobs only (server target=local; offline: local view)')
+		.option('--cloud', 'cloud jobs incl. HTTP jobs (server targets cloud,http — the web /cloud view)')
+		.option('--http', 'HTTP (web cron) jobs only')
+		.option('--offline', 'no server call: project .quartu.json jobs + last sync snapshot (works offline)');
 	addCommon(listCmd);
 	listCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as { local?: boolean; cloud?: boolean; http?: boolean; offline?: boolean };
 		try {
-			const { loadProjectConfig } = await import('./config.js');
+			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
+				await import('./config.js');
 			const { defaultStatePath, loadState } = await import('./state.js');
-			const project = loadProjectConfig(opts.config);
-			const state = loadState(defaultStatePath());
-			interface Row {
-				id: string;
-				name: string;
-				cron?: string | null;
-				command: string;
-				enabled?: boolean;
-				source: string;
+			const { QuartuClient } = await import('./client.js');
+			const chosen = [local.local, local.cloud, local.http].filter(Boolean).length;
+			if (chosen > 1) {
+				throw new ConfigError('Pass only one of --local, --cloud, --http.');
 			}
-			const rows: Row[] = [];
-			const seen = new Set<string>();
-			for (const j of project?.config.jobs ?? []) {
-				rows.push({ id: j.id, name: j.name, cron: j.cron, command: j.cmd, source: 'project' });
-				seen.add(j.id);
-			}
-			for (const j of Object.values(state?.jobs ?? {})) {
-				if (seen.has(j.nativeId)) continue;
-				rows.push({
-					id: j.nativeId,
-					name: j.name,
-					cron: j.cronExpr,
-					command: j.command ?? '',
-					enabled: j.enabled,
-					source: 'sync'
-				});
-			}
-			if (opts.json) {
-				printJson({ count: rows.length, jobs: rows });
-			} else if (!opts.quiet) {
-				if (rows.length === 0) {
-					process.stdout.write(
-						'No local jobs found. Run `quartu sync` or add a .quartu.json project config.\n'
-					);
-				} else {
-					for (const r of rows) {
+			const targets: Array<'local' | 'cloud' | 'http'> | undefined = local.local
+				? ['local']
+				: local.cloud
+					? ['cloud', 'http']
+					: local.http
+						? ['http']
+						: undefined;
+
+			const printLocal = (): void => {
+				const project = loadProjectConfig(opts.config);
+				const state = loadState(defaultStatePath());
+				interface Row {
+					id: string;
+					name: string;
+					cron?: string | null;
+					command: string;
+					enabled?: boolean;
+					source: string;
+				}
+				const rows: Row[] = [];
+				const seen = new Set<string>();
+				for (const j of project?.config.jobs ?? []) {
+					rows.push({ id: j.id, name: j.name, cron: j.cron, command: j.cmd, source: 'project' });
+					seen.add(j.id);
+				}
+				for (const j of Object.values(state?.jobs ?? {})) {
+					if (seen.has(j.nativeId)) continue;
+					rows.push({
+						id: j.nativeId,
+						name: j.name,
+						cron: j.cronExpr,
+						command: j.command ?? '',
+						enabled: j.enabled,
+						source: 'sync'
+					});
+				}
+				if (opts.json) {
+					printJson({ source: 'local', count: rows.length, jobs: rows });
+				} else if (!opts.quiet) {
+					if (rows.length === 0) {
 						process.stdout.write(
-							`${pad(r.id, 44)} ${pad(r.name, 24)} ${r.enabled === false ? 'disabled' : 'enabled '} ${pad(r.cron ?? '-', 16)} ${r.command.slice(0, 60)}\n`
+							'No local jobs found. Run `quartu sync`, `quartu add`, or add a .quartu.json project config.\n'
 						);
+					} else {
+						for (const r of rows) {
+							process.stdout.write(
+								`${pad(r.id, 44)} ${pad(r.name, 24)} ${r.enabled === false ? 'disabled' : 'enabled '} ${pad(r.cron ?? '-', 16)} ${r.command.slice(0, 60)}\n`
+							);
+						}
 					}
 				}
+			};
+
+			if (local.offline) {
+				printLocal();
+				return;
+			}
+			const config = tryLoadMachineConfig(opts.config);
+			if (!config) {
+				warn(opts, 'Warning: no machine config — showing local jobs only. Run `quartu init` to see the registry.');
+				printLocal();
+				return;
+			}
+			try {
+				const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+				const { jobs } = await client.listJobs({ targets });
+				if (opts.json) {
+					printJson({ source: 'server', count: jobs.length, jobs });
+				} else if (!opts.quiet) {
+					if (jobs.length === 0) {
+						process.stdout.write('No jobs in the registry match. Run `quartu sync` or `quartu add-http`.\n');
+					} else {
+						for (const j of jobs) process.stdout.write(`${formatRegistryJob(j)}\n`);
+					}
+				}
+			} catch (e) {
+				if (local.cloud || local.http) throw e;
+				warn(opts, `Warning: registry unreachable (${errorMessage(e)}) — showing local jobs only.`);
+				printLocal();
 			}
 		} catch (e) {
 			fail(opts, e);
@@ -568,79 +755,18 @@ async function main(): Promise<void> {
 		const local = cmd.opts() as { cron?: string; name?: string; dryRun?: boolean };
 		const dryRun = local.dryRun === true;
 		try {
-			const { ConfigError, loadProjectConfig } = await import('./config.js');
-			const { defaultStatePath, loadState } = await import('./state.js');
-			if (!dryRun && process.platform !== 'win32') {
-				throw new ConfigError('install is only supported on Windows (schtasks).');
-			}
-			const project = loadProjectConfig(opts.config);
-			const state = loadState(defaultStatePath());
-			const {
-				buildCreateArgs,
-				buildRunCommand,
-				createScheduledTask,
-				cronToSchtasks,
-				formatSchtasksCommand,
-				resolveCliEntry,
-				resolveInstallConfigPath,
-				resolveInstallJob,
-				sanitizeTaskSegment,
-				unsupportedCronMessage,
-				verifyScheduledTask
-			} = await import('./install.js');
-			const job = resolveInstallJob(id, { projectJobs: project?.config.jobs ?? [], state });
-			if (!job) {
-				throw new ConfigError(
-					`Job not found locally: ${id} (check .quartu.json or run \`quartu sync\` first)`
-				);
-			}
-			const cronExpr = local.cron ?? job.cronExpr;
-			if (!cronExpr) {
-				throw new ConfigError(
-					`Job ${job.id} has no cron expression — pass --cron "<expr>" (daily/weekly/monthly/minutely).`
-				);
-			}
-			const schedule = cronToSchtasks(cronExpr);
-			if (!schedule) throw new ConfigError(unsupportedCronMessage(cronExpr));
-
-			const segmentSource = local.name ?? job.id;
-			const segment = sanitizeTaskSegment(segmentSource);
-			if (!segment) {
-				throw new ConfigError(`Refusing to install: id "${segmentSource}" has no usable task name segment.`);
-			}
-			if (segment !== segmentSource) {
-				warn(opts, `Warning: task name segment "${segmentSource}" sanitized to "${segment}".`);
-			}
-			const taskName = `\\Quartu\\${segment}`;
-			const configPath = resolveInstallConfigPath(opts.config, project?.path);
-			const tr = buildRunCommand({
-				nodePath: process.execPath,
-				cliEntry: resolveCliEntry(),
-				configPath,
-				id: job.id,
-				trigger: 'scheduled'
-			});
-			const args = buildCreateArgs({ taskName, tr, schedule });
-			const command = formatSchtasksCommand(args);
-
+			const r = await performInstall(opts, { id, cron: local.cron, name: local.name, dryRun });
 			if (dryRun) {
-				if (opts.json) printJson({ dryRun: true, id: job.id, cron: cronExpr, taskName, tr, schedule, command, args });
-				else if (!opts.quiet) {
-					process.stdout.write(`[dry-run] Would install ${taskName}:\n  ${command}\n`);
-				}
+				if (opts.json) printJson({ dryRun: true, ...r });
+				else if (!opts.quiet)
+					process.stdout.write(`[dry-run] Would install ${r.taskName}:\n  ${r.command}\n`);
 				return;
 			}
-
-			info(opts, `Installing ${taskName}…`);
-			await createScheduledTask(args);
-			const verified = await verifyScheduledTask(taskName);
-			if (!verified) warn(opts, `Warning: created ${taskName} but could not verify it with schtasks /query.`);
-
-			if (opts.json) {
-				printJson({ ok: true, dryRun: false, id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, verified });
-			} else if (!opts.quiet) {
-				process.stdout.write(`Installed ${taskName} (${cronExpr})${verified ? '' : ' — see warning above'}.\n`);
-			}
+			if (opts.json) printJson({ ok: true, dryRun: false, ...r });
+			else if (!opts.quiet)
+				process.stdout.write(
+					`Installed ${r.taskName} (${r.cron})${r.verified ? '' : ' — see warning above'}.\n`
+				);
 		} catch (e) {
 			fail(opts, e);
 		}
@@ -747,6 +873,456 @@ async function main(): Promise<void> {
 		}
 	});
 	program.addCommand(pruneCmd);
+
+	// ---------- status (web overview) ----------
+	const statusCmd = new Command('status')
+		.description('Registry overview like the web home page: counts, failing jobs, upcoming, machines')
+		.option('--offline', 'summarise local project + snapshot only (no server call)');
+	addCommon(statusCmd);
+	statusCmd.action(async (_options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const offline = (cmd.opts() as { offline?: boolean }).offline === true;
+		try {
+			const { loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
+			const { defaultStatePath, loadState } = await import('./state.js');
+			const { QuartuClient } = await import('./client.js');
+			const config = offline ? null : tryLoadMachineConfig(opts.config);
+			if (!config) {
+				if (!offline) warn(opts, 'Warning: no machine config — local summary only.');
+				const project = loadProjectConfig(opts.config);
+				const state = loadState(defaultStatePath());
+				const jobs = [
+					...(project?.config.jobs ?? []).map((j) => ({ name: j.name, cron: j.cron })),
+					...Object.values(state?.jobs ?? {}).map((j) => ({ name: j.name, cron: j.cronExpr }))
+				];
+				if (opts.json) printJson({ source: 'local', count: jobs.length, jobs });
+				else if (!opts.quiet) {
+					process.stdout.write(`Local jobs: ${jobs.length}\n`);
+					for (const j of jobs) process.stdout.write(`  ${pad(j.name, 32)} ${j.cron ?? '-'}\n`);
+					process.stdout.write('Run `quartu init` + `quartu sync` for the full registry overview.\n');
+				}
+				return;
+			}
+			const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+			const [{ jobs }, { machines }] = await Promise.all([client.listJobs(), client.listMachines()]);
+			const localJobs = jobs.filter((j) => j.target === 'local');
+			const cloudJobs = jobs.filter((j) => j.target !== 'local');
+			const failed = jobs.filter((j) => j.enabled && j.lastStatus === 'failed');
+			const upcoming = jobs
+				.filter((j) => j.enabled && j.nextRunAt)
+				.sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)))
+				.slice(0, 8);
+			const onlineMachines = machines.filter((m) => m.online).length;
+			const counts = { local: localJobs.length, cloud: cloudJobs.length, failed: failed.length, onlineMachines };
+			if (opts.json) {
+				printJson({ source: 'server', counts, failed, upcoming, machines });
+			} else if (!opts.quiet) {
+				process.stdout.write(
+					`Local jobs: ${counts.local} · Cloud/HTTP jobs: ${counts.cloud} · Failing now: ${counts.failed} · Machines online: ${onlineMachines}/${machines.length}\n`
+				);
+				if (failed.length > 0) {
+					process.stdout.write('\nNeeds attention:\n');
+					for (const j of failed) process.stdout.write(`  ${formatRegistryJob(j)}\n`);
+				}
+				process.stdout.write('\nComing up:\n');
+				if (upcoming.length === 0) process.stdout.write('  —\n');
+				for (const j of upcoming) process.stdout.write(`  ${formatRegistryJob(j)}\n`);
+				process.stdout.write('\nMachines:\n');
+				if (machines.length === 0) process.stdout.write('  none registered yet\n');
+				for (const m of machines) {
+					process.stdout.write(
+						`  ${pad(m.name, 24)} ${pad(m.os || '-', 16)} cli ${pad(m.cliVersion || '-', 10)} ${m.online ? 'online' : 'offline'} seen: ${fmtDate(m.lastSeenAt)}\n`
+					);
+				}
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(statusCmd);
+
+	// ---------- machines ----------
+	const machinesCmd = new Command('machines').description('List registered machines (web overview/settings view)');
+	addCommon(machinesCmd);
+	machinesCmd.action(async (_options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		try {
+			const client = await registryClient(opts);
+			const { machines } = await client.listMachines();
+			if (opts.json) {
+				printJson({ count: machines.length, machines });
+			} else if (!opts.quiet) {
+				if (machines.length === 0) process.stdout.write('No machines registered. Run `quartu sync` on a machine.\n');
+				for (const m of machines) {
+					process.stdout.write(
+						`${pad(m.name, 24)} ${pad(m.os || '-', 16)} cli ${pad(m.cliVersion || '-', 10)} ${m.online ? 'online' : 'offline'} last seen: ${fmtDate(m.lastSeenAt)}\n`
+					);
+				}
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(machinesCmd);
+
+	// ---------- show ----------
+	const showCmd = new Command('show')
+		.description('Show one job like the web job page: definition, next runs, recent run history')
+		.argument('<id>', 'server job id, nativeId, or name');
+	addCommon(showCmd);
+	showCmd.action(async (id: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		try {
+			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
+				await import('./config.js');
+			const { defaultStatePath, loadState } = await import('./state.js');
+			const { QuartuClient } = await import('./client.js');
+			const config = tryLoadMachineConfig(opts.config);
+			if (config) {
+				const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
+				const resolved = await resolveServerJob(client, id);
+				if (!resolved) throw new ConfigError(`Job not found in registry: ${id}`);
+				const detail = await client.getJob(resolved.id);
+				const j = detail.job;
+				if (opts.json) {
+					printJson(detail);
+				} else if (!opts.quiet) {
+					process.stdout.write(`${j.name} [${j.target}/${j.source}] ${j.enabled ? 'enabled' : 'disabled'}\n`);
+					process.stdout.write(`  Schedule: ${j.cronExpr ?? j.nativeSchedule ?? '—'} (${j.timezone})\n`);
+					process.stdout.write(
+						`  ${j.target === 'http' ? 'URL' : 'Command'}: ${j.url ?? (j.commandFingerprint ? `withheld on ${j.machineName ?? 'your machine'} · sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld — local only')}\n`
+					);
+					if (j.nativeId) process.stdout.write(`  Native ID: ${j.nativeId}\n`);
+					process.stdout.write(`  Machine: ${j.machineName ?? '— (cloud)'}\n`);
+					process.stdout.write(`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`);
+					process.stdout.write(`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`);
+					if (detail.previews.length > 0) {
+						process.stdout.write('  Upcoming:\n');
+						for (const p of detail.previews) process.stdout.write(`    ${fmtDate(p)}\n`);
+					}
+					process.stdout.write('  Run history:\n');
+					if (detail.runs.length === 0) process.stdout.write('    no runs recorded yet\n');
+					for (const r of detail.runs) {
+						process.stdout.write(
+							`    ${fmtDate(r.startedAt)}  exit ${r.exitCode ?? '—'}  ${r.trigger}${r.stdout ? `\n${r.stdout}` : ''}${r.stderr ? `\n${r.stderr}` : ''}\n`
+						);
+					}
+				}
+				return;
+			}
+			// Offline fallback: project/snapshot definition (no run history server-side).
+			const project = loadProjectConfig(opts.config);
+			const state = loadState(defaultStatePath());
+			const pj = (project?.config.jobs ?? []).find((j) => j.id === id || j.name === id);
+			const sj = state ? Object.values(state.jobs).find((j) => j.nativeId === id || j.name === id) : undefined;
+			const job = pj ?? sj;
+			if (!job) throw new ConfigError(`Job not found locally: ${id} (run \`quartu init\` to query the registry)`);
+			if (opts.json) {
+				printJson({ source: 'local', job: pj ? { id: pj.id, name: pj.name, cron: pj.cron, command: pj.cmd } : sj });
+			} else if (!opts.quiet) {
+				process.stdout.write(`${job.name}\n`);
+				process.stdout.write(`  Schedule: ${pj ? pj.cron : (sj?.cronExpr ?? '—')}\n`);
+				process.stdout.write(`  Command: ${pj ? pj.cmd : (sj?.command ?? 'withheld')}\n`);
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(showCmd);
+
+	// ---------- runs ----------
+	const runsCmd = new Command('runs')
+		.description('Recent run history from the registry (web /runs view)')
+		.option('--job <ref>', 'only runs for this job (server id, nativeId, or name)')
+		.option('--limit <n>', 'max runs to show (default 50, max 200)');
+	addCommon(runsCmd);
+	runsCmd.action(async (_options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as { job?: string; limit?: string };
+		try {
+			const { ConfigError } = await import('./config.js');
+			let limit = 50;
+			if (local.limit !== undefined) {
+				limit = Number(local.limit);
+				if (!Number.isInteger(limit) || limit < 1) throw new ConfigError(`Invalid --limit value: ${local.limit}`);
+			}
+			const client = await registryClient(opts);
+			let jobId: string | undefined;
+			if (local.job) {
+				const resolved = await resolveServerJob(client, local.job);
+				if (!resolved) throw new ConfigError(`Job not found in registry: ${local.job}`);
+				jobId = resolved.id;
+			}
+			const { runs } = await client.listRuns({ jobId, limit });
+			if (opts.json) {
+				printJson({ count: runs.length, runs });
+			} else if (!opts.quiet) {
+				if (runs.length === 0) process.stdout.write('No runs recorded yet.\n');
+				for (const r of runs) {
+					process.stdout.write(
+						`${pad(r.jobName || r.jobId, 28)} ${fmtDate(r.startedAt)}  exit ${r.exitCode ?? '—'}  ${r.trigger}\n`
+					);
+				}
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(runsCmd);
+
+	// ---------- add (local project job) ----------
+	const addCmd = new Command('add')
+		.description('Add a local job to .quartu.json (create it if needed), optionally install + sync')
+		.argument('<id>', 'project job id')
+		.requiredOption('--cron <expr>', '5-field cron expression (e.g. "0 3 * * *")')
+		.requiredOption('--cmd <command>', 'command to run locally')
+		.option('--name <label>', 'display name (default: id)')
+		.option('--cwd <path>', 'working directory for the job')
+		.option('--env <key=value...>', 'environment entry, repeatable', (v: string, prev: string[] = []) => [...prev, v])
+		.option('--install', 'also create the \\Quartu\\<id> scheduled task (Windows)')
+		.option('--sync', 'also sync to the registry after adding/installing')
+		.option('--force', 'overwrite an existing job with this id')
+		.option('--out <path>', 'project config path (default: .quartu.json walked up from cwd, else ./ .quartu.json)');
+	addCommon(addCmd);
+	addCmd.action(async (id: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as {
+			cron: string;
+			cmd: string;
+			name?: string;
+			cwd?: string;
+			env?: string[];
+			install?: boolean;
+			sync?: boolean;
+			force?: boolean;
+			out?: string;
+		};
+		try {
+			const { ConfigError, defaultProjectConfigPath, upsertProjectJob } =
+				await import('./config.js');
+			const { isValidCron } = await import('./cron.js');
+			if (!isValidCron(local.cron)) {
+				throw new ConfigError(`Invalid cron expression: ${local.cron} (5 numeric fields: minute hour dom month dow)`);
+			}
+			const env: Record<string, string> = {};
+			for (const entry of local.env ?? []) {
+				const eq = entry.indexOf('=');
+				if (eq <= 0) throw new ConfigError(`Invalid --env entry "${entry}" (expected KEY=value)`);
+				env[entry.slice(0, eq)] = entry.slice(eq + 1);
+			}
+			const path = local.out ?? defaultProjectConfigPath();
+			const job: ProjectJob = {
+				id,
+				name: local.name ?? id,
+				cron: local.cron,
+				cmd: local.cmd,
+				...(local.cwd !== undefined ? { cwd: local.cwd } : {}),
+				...(Object.keys(env).length > 0 ? { env } : {})
+			};
+			const { replaced } = upsertProjectJob(path, job, { replace: local.force === true });
+			info(opts, `${replaced ? 'Updated' : 'Added'} job ${id} in ${path}`);
+
+			let installed: InstallSummary | null = null;
+			if (local.install) {
+				// Resolve through the just-written file even when cwd differs.
+				installed = await performInstall({ ...opts, config: path }, { id, dryRun: false });
+			}
+			let syncSummary: SyncSummary | null = null;
+			if (local.sync) {
+				// --out lives outside the walked-up project file; point sync at it
+				// (loadMachineConfig falls back to the user config for project files).
+				syncSummary = await performSync(local.out ? { ...opts, config: path } : opts, false);
+			}
+			if (opts.json) {
+				printJson({ ok: true, job, projectPath: path, replaced, installed, sync: syncSummary });
+			} else if (!opts.quiet) {
+				process.stdout.write(`${replaced ? 'Updated' : 'Added'} ${id} (${local.cron}) in ${path}\n`);
+				if (installed) process.stdout.write(`Installed ${installed.taskName}.\n`);
+				if (syncSummary) process.stdout.write(`Synced ${syncSummary.accepted} job(s).\n`);
+				if (!local.install && !local.sync) process.stdout.write('Run `quartu install <id>` and/or `quartu sync` to activate it.\n');
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(addCmd);
+
+	// ---------- add-http (web cron job) ----------
+	const addHttpCmd = new Command('add-http')
+		.description('Create an HTTP (web) cron job in the registry — the CLI twin of the web /cloud form; fired by the quartu-cron Worker')
+		.alias('create-http')
+		.argument('<name>', 'job name')
+		.requiredOption('--url <url>', 'http(s) URL to GET on schedule')
+		.requiredOption('--cron <expr>', '5-field cron expression')
+		.option('--timezone <tz>', 'IANA timezone (default UTC)')
+		.option('--disabled', 'create disabled (web form creates enabled)');
+	addCommon(addHttpCmd);
+	addHttpCmd.action(async (name: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as { url: string; cron: string; timezone?: string; disabled?: boolean };
+		try {
+			const { ConfigError } = await import('./config.js');
+			const { isValidCron, isValidTimeZone } = await import('./cron.js');
+			if (!isValidCron(local.cron)) throw new ConfigError(`Invalid cron expression: ${local.cron}`);
+			const timezone = local.timezone ?? 'UTC';
+			if (!isValidTimeZone(timezone)) throw new ConfigError(`Unknown timezone: ${timezone}`);
+			let url: URL;
+			try {
+				url = new URL(local.url);
+				if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
+			} catch {
+				throw new ConfigError('Enter a valid http(s) URL.');
+			}
+			const client = await registryClient(opts);
+			const { job } = await client.createHttpJob({
+				name,
+				url: url.toString(),
+				cronExpr: local.cron,
+				timezone,
+				enabled: local.disabled !== true
+			});
+			if (opts.json) {
+				printJson({ ok: true, job });
+			} else if (!opts.quiet) {
+				process.stdout.write(`Created HTTP job ${job.name} (${job.cronExpr} ${job.timezone} → ${job.url}) id ${job.id}\n`);
+			}
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(addHttpCmd);
+
+	// ---------- enable / disable (web toggle) ----------
+	async function setEnabled(opts: GlobalOpts, ref: string, enabled: boolean): Promise<void> {
+		const { ConfigError } = await import('./config.js');
+		const client = await registryClient(opts);
+		const resolved = await resolveServerJob(client, ref);
+		if (!resolved) throw new ConfigError(`Job not found in registry: ${ref}`);
+		const { job } = await client.patchJob(resolved.id, { enabled });
+		if (opts.json) {
+			printJson({ ok: true, job });
+		} else if (!opts.quiet) {
+			process.stdout.write(`${job.name} ${job.enabled ? 'enabled' : 'disabled'}.\n`);
+			if (job.target === 'local') {
+				process.stdout.write(
+					'Note: registry flag only (like the web) — the native scheduler entry is changed by `quartu install/uninstall`.\n'
+				);
+			}
+		}
+	}
+	const enableCmd = new Command('enable')
+		.description('Enable a registry job (web toggle; server id, nativeId, or name)')
+		.argument('<id>', 'job reference');
+	addCommon(enableCmd);
+	enableCmd.action(async (id: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		try {
+			await setEnabled(opts, id, true);
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(enableCmd);
+
+	const disableCmd = new Command('disable')
+		.description('Disable a registry job (web toggle; server id, nativeId, or name)')
+		.argument('<id>', 'job reference');
+	addCommon(disableCmd);
+	disableCmd.action(async (id: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		try {
+			await setEnabled(opts, id, false);
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(disableCmd);
+
+	// ---------- delete ----------
+	const deleteCmd = new Command('delete')
+		.description(
+			'Delete a job: HTTP/registry jobs via the server; local project jobs from .quartu.json (--uninstall also removes the \\Quartu\\ task)'
+		)
+		.alias('rm')
+		.argument('<id>', 'server id, nativeId, project id, or name')
+		.option('--uninstall', 'with a local project job: also delete its \\Quartu\\<id> scheduled task')
+		.option('--force', 'delete even an imported local/cloud registry row (it reappears on next sync/import)')
+		.option('--dry-run', 'print what would be deleted without changing anything');
+	addCommon(deleteCmd);
+	deleteCmd.action(async (id: string, _options: unknown, cmd: Command) => {
+		const opts = mergedOpts(cmd);
+		const local = cmd.opts() as { uninstall?: boolean; force?: boolean; dryRun?: boolean };
+		const dryRun = local.dryRun === true;
+		try {
+			const { ConfigError, loadProjectConfig, removeProjectJob, tryLoadMachineConfig } =
+				await import('./config.js');
+			const { QuartuClient } = await import('./client.js');
+			const project = loadProjectConfig(opts.config);
+			const projectJob = (project?.config.jobs ?? []).find((j) => j.id === id || j.name === id);
+			const config = tryLoadMachineConfig(opts.config);
+			const client = config ? new QuartuClient({ serverUrl: config.serverUrl, token: config.token }) : null;
+			const serverJob = client ? await resolveServerJob(client, id) : null;
+
+			// Local project job: remove the definition (next sync prunes the row).
+			if (projectJob && project && local.force !== true) {
+				if (dryRun) {
+					if (opts.json) printJson({ dryRun: true, kind: 'project', id: projectJob.id, path: project.path, uninstall: local.uninstall === true });
+					else if (!opts.quiet) process.stdout.write(`[dry-run] Would remove ${projectJob.id} from ${project.path}${local.uninstall ? ` and uninstall \\Quartu\\${projectJob.id}` : ''}.\n`);
+					return;
+				}
+				removeProjectJob(project.path, projectJob.id);
+				info(opts, `Removed ${projectJob.id} from ${project.path}`);
+				let uninstalled = false;
+				if (local.uninstall) {
+					const { deleteScheduledTask, sanitizeTaskSegment } = await import('./install.js');
+					const segment = sanitizeTaskSegment(projectJob.id);
+					if (segment) {
+						await deleteScheduledTask(`\\Quartu\\${segment}`);
+						uninstalled = true;
+					}
+				}
+				if (opts.json) printJson({ ok: true, kind: 'project', id: projectJob.id, path: project.path, uninstalled });
+				else if (!opts.quiet) {
+					process.stdout.write(`Removed ${projectJob.id} from ${project.path}${uninstalled ? ' and uninstalled its scheduled task' : ''}.\n`);
+					if (serverJob) process.stdout.write('Run `quartu sync` to prune its registry row.\n');
+				}
+				return;
+			}
+
+			if (!serverJob) {
+				// --force + project job + no registry row: just remove the definition.
+				if (projectJob && project && local.force === true) {
+					if (!dryRun) removeProjectJob(project.path, projectJob.id);
+					if (opts.json)
+						printJson({ ok: !dryRun, dryRun, kind: 'project', id: projectJob.id, path: project.path });
+					else if (!opts.quiet)
+						process.stdout.write(
+							`${dryRun ? '[dry-run] Would remove' : 'Removed'} ${projectJob.id} from ${project.path}.\n`
+						);
+					return;
+				}
+				throw new ConfigError(`Job not found: ${id}`);
+			}
+			if (serverJob.target === 'local' && local.force !== true) {
+				throw new ConfigError(
+					`Refusing to delete imported local job ${serverJob.name} from the registry: it would reappear on next sync. ` +
+						'Remove the native task (Task Scheduler / `quartu uninstall <id>`) or the project job, then `quartu sync`. Pass --force to delete the registry row anyway.'
+				);
+			}
+			if (dryRun) {
+				if (opts.json) printJson({ dryRun: true, kind: 'server', job: serverJob });
+				else if (!opts.quiet) process.stdout.write(`[dry-run] Would delete registry job ${serverJob.name} (${serverJob.id}).\n`);
+				return;
+			}
+			if (!client) throw new ConfigError('No machine config loaded.');
+			await client.deleteJob(serverJob.id);
+			if (opts.json) printJson({ ok: true, kind: 'server', deleted: serverJob.id, name: serverJob.name });
+			else if (!opts.quiet) process.stdout.write(`Deleted ${serverJob.name} (${serverJob.id}).\n`);
+		} catch (e) {
+			fail(opts, e);
+		}
+	});
+	program.addCommand(deleteCmd);
 
 	await program.parseAsync(process.argv);
 }

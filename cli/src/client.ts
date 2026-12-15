@@ -91,6 +91,84 @@ export interface RunReportResponse {
 	runId: string;
 }
 
+/* ---------- registry reads / web-cron management (web parity) ---------- */
+
+/** Mirror of the server Job shape (src/lib/types.ts). Local `command` is
+ * always '' server-side (fingerprint only); http jobs carry `url`. */
+export interface RegistryJob {
+	id: string;
+	name: string;
+	target: 'local' | 'cloud' | 'http';
+	machineId: string | null;
+	machineName: string | null;
+	source: string;
+	nativeId: string | null;
+	cronExpr: string | null;
+	timezone: string;
+	command: string;
+	commandFingerprint: string | null;
+	url: string | null;
+	cwd: string | null;
+	nativeSchedule: string | null;
+	enabled: boolean;
+	tags: string[];
+	lastRunAt: string | null;
+	nextRunAt: string | null;
+	lastStatus: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface RegistryRun {
+	id: string;
+	jobId: string;
+	jobName: string;
+	startedAt: string;
+	finishedAt: string | null;
+	exitCode: number | null;
+	trigger: string;
+	stdout: string;
+	stderr: string;
+}
+
+export interface RegistryMachine {
+	id: string;
+	name: string;
+	os: string;
+	cliVersion: string;
+	lastSeenAt: string | null;
+	createdAt: string;
+	online: boolean;
+}
+
+export interface JobDetail {
+	job: RegistryJob;
+	runs: RegistryRun[];
+	previews: string[];
+}
+
+export interface ListJobsParams {
+	targets?: Array<'local' | 'cloud' | 'http'>;
+	search?: string;
+	enabled?: boolean;
+}
+
+export interface CreateHttpJobInput {
+	name: string;
+	url: string;
+	cronExpr: string;
+	timezone?: string;
+	enabled?: boolean;
+}
+
+export interface PatchJobInput {
+	enabled?: boolean;
+	name?: string;
+	url?: string;
+	cronExpr?: string;
+	timezone?: string;
+}
+
 export class QuartuApiError extends Error {
 	readonly status: number;
 	constructor(status: number, message: string) {
@@ -124,6 +202,11 @@ export class QuartuClient {
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 		let res: Response;
+		// Mutating requests must carry a JSON content type even with no body
+		// (bodiless DELETE): SvelteKit's CSRF check rejects cross-site
+		// form-style submissions, which a missing content type looks like.
+		const method = (init?.method ?? 'GET').toUpperCase();
+		const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
 		try {
 			res = await this.fetchFn(`${this.serverUrl}${path}`, {
 				...init,
@@ -131,7 +214,7 @@ export class QuartuClient {
 				headers: {
 					Authorization: `Bearer ${this.token}`,
 					Accept: 'application/json',
-					...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+					...(init?.body || mutating ? { 'Content-Type': 'application/json' } : {}),
 					...(init?.headers ?? {})
 				}
 			});
@@ -198,6 +281,51 @@ export class QuartuClient {
 		return this.request<RunReportResponse>('/api/v1/runs', {
 			method: 'POST',
 			body: JSON.stringify(payload)
+		});
+	}
+
+	listJobs(params: ListJobsParams = {}): Promise<{ jobs: RegistryJob[] }> {
+		const qs = new URLSearchParams();
+		if (params.targets?.length) qs.set('targets', params.targets.join(','));
+		if (params.search) qs.set('q', params.search);
+		if (params.enabled !== undefined) qs.set('enabled', String(params.enabled));
+		const suffix = qs.toString() ? `?${qs.toString()}` : '';
+		return this.request<{ jobs: RegistryJob[] }>(`/api/v1/jobs${suffix}`);
+	}
+
+	getJob(id: string): Promise<JobDetail> {
+		return this.request<JobDetail>(`/api/v1/jobs/${encodeURIComponent(id)}`);
+	}
+
+	listRuns(params: { jobId?: string; limit?: number } = {}): Promise<{ runs: RegistryRun[] }> {
+		const qs = new URLSearchParams();
+		if (params.jobId) qs.set('jobId', params.jobId);
+		if (params.limit !== undefined) qs.set('limit', String(params.limit));
+		const suffix = qs.toString() ? `?${qs.toString()}` : '';
+		return this.request<{ runs: RegistryRun[] }>(`/api/v1/runs${suffix}`);
+	}
+
+	listMachines(): Promise<{ machines: RegistryMachine[] }> {
+		return this.request<{ machines: RegistryMachine[] }>('/api/v1/machines');
+	}
+
+	createHttpJob(input: CreateHttpJobInput): Promise<{ job: RegistryJob }> {
+		return this.request<{ job: RegistryJob }>('/api/v1/http/jobs', {
+			method: 'POST',
+			body: JSON.stringify(input)
+		});
+	}
+
+	patchJob(id: string, patch: PatchJobInput): Promise<{ job: RegistryJob }> {
+		return this.request<{ job: RegistryJob }>(`/api/v1/jobs/${encodeURIComponent(id)}`, {
+			method: 'PATCH',
+			body: JSON.stringify(patch)
+		});
+	}
+
+	deleteJob(id: string): Promise<{ ok: boolean; deleted: string }> {
+		return this.request<{ ok: boolean; deleted: string }>(`/api/v1/jobs/${encodeURIComponent(id)}`, {
+			method: 'DELETE'
 		});
 	}
 }

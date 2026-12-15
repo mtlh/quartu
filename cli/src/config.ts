@@ -218,3 +218,65 @@ export function loadProjectConfig(
 export function machineOsLabel(): string {
 	return `${process.platform} ${process.arch}`;
 }
+
+/** Project file `quartu add` writes to: walked-up .quartu.json, else ./ .quartu.json. */
+export function defaultProjectConfigPath(startDir?: string): string {
+	return findProjectConfigFile(startDir) ?? join(resolve(startDir ?? process.cwd()), '.quartu.json');
+}
+
+function readProjectRaw(path: string): Record<string, unknown> {
+	if (!existsSync(path)) return { jobs: [] };
+	const raw = readJsonFile(path);
+	if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+		throw new ConfigError(`Invalid project config: ${path}`);
+	}
+	return raw as Record<string, unknown>;
+}
+
+function writeProjectRaw(path: string, raw: Record<string, unknown>): void {
+	// Validate before writing so `quartu add/remove` can never corrupt the file.
+	parseProjectConfig(raw);
+	mkdirSync(dirname(resolve(path)), { recursive: true });
+	writeFileSync(resolve(path), `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+}
+
+/**
+ * Add (or with `replace`, overwrite) a job in a project .quartu.json.
+ * Other top-level keys and other jobs are preserved. Throws ConfigError
+ * when the id already exists and `replace` is false.
+ */
+export function upsertProjectJob(
+	path: string,
+	job: ProjectJob,
+	opts: { replace?: boolean } = {}
+): { path: string; replaced: boolean } {
+	const raw = readProjectRaw(path);
+	const jobs = Array.isArray(raw.jobs) ? (raw.jobs as Array<Record<string, unknown>>) : [];
+	const existing = jobs.findIndex((j) => j.id === job.id);
+	if (existing >= 0 && !opts.replace) {
+		throw new ConfigError(
+			`Job "${job.id}" already exists in ${path}. Use --force to overwrite it.`
+		);
+	}
+	const entry: Record<string, unknown> = { id: job.id, name: job.name, cron: job.cron, cmd: job.cmd };
+	if (job.cwd !== undefined) entry.cwd = job.cwd;
+	if (job.env !== undefined) entry.env = job.env;
+	if (existing >= 0) jobs[existing] = entry;
+	else jobs.push(entry);
+	raw.jobs = jobs;
+	writeProjectRaw(path, raw);
+	return { path, replaced: existing >= 0 };
+}
+
+/** Remove a job (by id, or name) from a project .quartu.json. Returns the removed job, if any. */
+export function removeProjectJob(path: string, idOrName: string): ProjectJob | null {
+	if (!existsSync(path)) return null;
+	const raw = readProjectRaw(path);
+	const jobs = Array.isArray(raw.jobs) ? (raw.jobs as Array<Record<string, unknown>>) : [];
+	const idx = jobs.findIndex((j) => j.id === idOrName || j.name === idOrName);
+	if (idx < 0) return null;
+	const [removed] = jobs.splice(idx, 1);
+	raw.jobs = jobs;
+	writeProjectRaw(path, raw);
+	return parseProjectConfig({ jobs: [removed] }).jobs[0] ?? null;
+}

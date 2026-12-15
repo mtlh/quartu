@@ -3,4 +3,4 @@
  * `--version`/`--help` without loading config (Zod) or the API client.
  * Re-exported from config.ts for existing importers.
  */
-export const CLI_VERSION = '0.1.0';
+export const CLI_VERSION = '0.2.0';

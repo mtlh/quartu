@@ -114,12 +114,20 @@ npx @mtlh/quartu init [--from task-scheduler]   # wizard: machine name, server U
 quartu doctor                                    # Node, config, schtasks access, token valid, server reachable, last sync
 quartu scan [--dry-run]                          # discover Task Scheduler tasks → preview table
 quartu sync [--dry-run] [--json]                 # push snapshot + pending run reports; diff vs last snapshot
-quartu list [--local|--cloud] [--json]
-quartu add <name> --cron "<expr>" --cmd "<cmd>" [--install]   # --install arrives phase 3
+quartu list [--local|--cloud|--http] [--offline] [--json]  # server registry (web views), offline fallback
+quartu status · machines · show <id> · runs [--job <id>]   # web overview / machines / job page / runs
+quartu add <id> --cron "<expr>" --cmd "<cmd>" [--install] [--sync]  # local job in .quartu.json
+quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>]  # web /cloud form twin (POST /api/v1/http/jobs)
 quartu run <id>                                  # phase 3: execute locally, capture, report
 quartu install <id> | uninstall <id>             # phase 3: native entry → `quartu run <id>`
-quartu enable|disable <id> · logs <id> · prune
+quartu enable|disable <id> · delete <id> · prune
 ```
+
+> **CLI ↔ web parity (implemented):** the CLI and the web are two access points to one
+> registry. Registry reads/management (`GET/PATCH/DELETE /api/v1/jobs[/:id]`, `GET /api/v1/runs`,
+> `GET /api/v1/machines`, `POST /api/v1/http/jobs`) use the machine token, and HTTP-job
+> validation is shared with the web form (`validateHttpJob` in `src/lib/server/db.ts`).
+> The local-sync endpoint still force-maps everything it accepts to `target=local`.
 
 **Windows scan (v1 source):** `schtasks /query /fo CSV /v` → parse TaskName,
 Schedule Type, Next/Last Run Time, Last Result, Task To Run, Status.

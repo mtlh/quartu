@@ -1,6 +1,6 @@
 {
 	"name": "@mtlh/quartu",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Quartu CLI — discover local (Windows Task Scheduler) cron jobs and sync them to your Quartu registry.",
 	"type": "module",
 	"license": "MIT",

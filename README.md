@@ -11,12 +11,14 @@ Two pieces, one system:
 | CLI     | [`cli/`](cli/README.md) — `@mtlh/quartu` on npm  | Setup-driven per machine: discover native crons, sync, run + report |
 
 Quartu is **registry-first**: the web app never executes commands on your machines.
-A machine token authorises sync/run-reporting for that machine only — never remote execution.
+A machine token authorises sync/run-reporting for that machine, registry reads, and HTTP-job
+management (single-owner instance) — never remote execution of local commands.
 See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rules and roadmap.
 
 ## Status
 
 - ✅ Phases 0–4: D1 schema + token auth + `/api/v1` sync API, dashboard (overview / local / cloud / runs / settings), CLI `init`/`doctor`/`scan`/`sync`/`list`/`run`/`install`/`uninstall`/`import-cloudflare`/`prune`, HTTP jobs executed by the `quartu-cron` Worker every minute, optional failure webhook (`QUARTU_ALERT_WEBHOOK_URL` secret)
+- ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/server/db.ts`)
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 
 ## Web app
@@ -71,16 +73,31 @@ Full CLI docs, exit codes and security notes: [cli/README.md](cli/README.md).
 
 ## Deploying
 
-Web app: build command `npm run build`, deploy `npx wrangler deploy` (or Cloudflare's
-Git integration / Workers Builds). Cron Worker (HTTP job executor, separate deploy):
+Releases are automatic: merging to `main` runs
+[`.github/workflows/release.yml`](.github/workflows/release.yml), which
 
-```sh
-npx wrangler deploy -c workers/cron/wrangler.jsonc
-```
+- **npm:** publishes `@mtlh/quartu` when `cli/` code changes — **minor bump by
+  default** (`0.1.0` → `0.2.0` → …), with the bump committed back to `main`.
+  Contract-breaking **major** cuts are manual: Actions → Release → Run workflow
+  with `bump=major`, or set an unpublished version in `cli/package.json` +
+  `CLI_VERSION` in `cli/src/config.ts` and merge (unpublished versions release
+  as-is), or push a matching `cli-v<version>` tag.
+- **Cloudflare:** applies D1 migrations (`--remote`), builds and deploys the web
+  Worker when web inputs change, and deploys `quartu-cron` when `workers/cron/**`
+  changes. Manual fallback: `npm run build && npx wrangler deploy` and
+  `npx wrangler deploy -c workers/cron/wrangler.jsonc`.
 
-Remember to apply D1 migrations and set the GitHub OAuth secrets on the web
-Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
-`NPM_TOKEN` repo secret and push a `cli-v<version>` tag (`.github/workflows/release-cli.yml`).
+Required repository secrets (the workflow fails loudly naming any missing):
+
+- `NPM_TOKEN` — npm automation token with publish rights to the `@mtlh` scope
+- `CLOUDFLARE_API_TOKEN` — account token with Workers Scripts Edit, Workers
+  Assets Edit, and D1 Edit (Account resource)
+- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account id
+
+Keep the GitHub Action as the only automatic production deployer: if Workers
+Builds Git integration auto-deploys on push too, disable it in the dashboard
+(Workers & Pages → quartu → Settings → Builds) to avoid double deploys.
+Remember to set the GitHub OAuth secrets on the web Worker itself.
 
 ## Performance benchmarks (pulse-audit)
 
@@ -104,7 +121,8 @@ npx pulse audit                      # web + CLI vs baseline (needs Chrome)
 ## Security
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
-token can only sync/report for its own machine; local sync is metadata-only —
+token can only sync/report for its own machine (plus single-owner registry reads and HTTP-job
+management); local sync is metadata-only —
 job commands (only a SHA-256 fingerprint is uploaded) and run output never
 leave your machine, so the registry knows names/schedules/status but not what
 your jobs actually run; job commands are never pushed and executed remotely;
