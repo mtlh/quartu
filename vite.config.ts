@@ -22,7 +22,14 @@ export default defineConfig(({ command }) => ({
 							directives: {
 								'default-src': ['self'],
 								'script-src': ['self'],
-								'style-src': ['self'],
+								// 'unsafe-hashes' + the announcer's exact style hash: SvelteKit's
+								// client runtime creates its aria-live announcer with an inline
+								// style attribute, which a bare 'self' blocks (console violation).
+								'style-src': [
+									'self',
+									'unsafe-hashes',
+									'sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo='
+								],
 								'img-src': ['self', 'data:'],
 								'font-src': ['self'],
 								'connect-src': ['self'],

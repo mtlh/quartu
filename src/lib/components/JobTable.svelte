@@ -1,66 +1,80 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { Job } from '#lib/types';
 
-	let { jobs }: { jobs: Job[] } = $props();
+	let { jobs, caption = 'Jobs' }: { jobs: Job[]; caption?: string } = $props();
 
-	function fmt(d: string | null): string {
-		if (!d) return '—';
-		const date = new Date(d);
-		return Number.isNaN(date.getTime()) ? d : date.toLocaleString();
-	}
+	const command = (job: Job): string =>
+		job.url ??
+		(job.command
+			? job.command
+			: job.commandFingerprint
+				? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
+				: 'command withheld — local only');
 </script>
 
 {#if jobs.length === 0}
 	<p class="empty">No jobs here yet.</p>
 {:else}
-	<table class="jobs">
-		<thead>
-			<tr>
-				<th>Job</th>
-				<th>Schedule</th>
-				<th>Machine / source</th>
-				<th>Status</th>
-				<th>Next run</th>
-				<th>Last run</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each jobs as job (job.id)}
+	<!-- Scrollable regions must be keyboard-focusable. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="table-wrap" tabindex="0" role="region" aria-label={caption}>
+		<table class="jobs">
+			<caption class="visually-hidden">{caption}</caption>
+			<thead>
 				<tr>
-					<td>
-						<a href={resolve('/jobs/[id]', { id: job.id })}>{job.name}</a><br />
-						<span class="mono muted">
-							{job.url ??
-								(job.command
-									? job.command
-									: job.commandFingerprint
-										? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
-										: 'command withheld — local only')}
-						</span>
-					</td>
-					<td class="mono">
-						{job.cronExpr ?? job.nativeSchedule ?? '—'}
-						{#if job.cronExpr}<br /><span class="muted">{job.timezone}</span>{/if}
-					</td>
-					<td>
-						{job.machineName ?? '—'}<br /><span class="badge">{job.source}</span>
-					</td>
-					<td>
-						{#if !job.enabled}
-							<span class="badge off">disabled</span>
-						{:else if job.lastStatus === 'failed'}
-							<span class="badge failed">failed</span>
-						{:else if job.lastStatus === 'ok'}
-							<span class="badge ok">ok</span>
-						{:else}
-							<span class="badge">unknown</span>
-						{/if}
-					</td>
-					<td>{job.enabled ? fmt(job.nextRunAt) : '—'}</td>
-					<td>{fmt(job.lastRunAt)}</td>
+					<th scope="col">Job</th>
+					<th scope="col">Schedule</th>
+					<th scope="col">Machine / source</th>
+					<th scope="col">Status</th>
+					<th scope="col">Next run</th>
+					<th scope="col">Last run</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each jobs as job (job.id)}
+					<tr>
+						<td>
+							<a href={resolve('/jobs/[id]', { id: job.id })}>{job.name}</a>
+							<span class="job-command mono">{command(job)}</span>
+						</td>
+						<td class="mono">
+							<span class="job-cron">
+								{job.cronExpr ?? job.nativeSchedule ?? '—'}
+								{#if job.cronExpr}<span class="tz">{job.timezone}</span>{/if}
+							</span>
+						</td>
+						<td>
+							{job.machineName ?? '—'}<br />
+							<span class="muted">{job.source}</span>
+						</td>
+						<td>
+							{#if !job.enabled}
+								<span class="badge off">disabled</span>
+							{:else if job.lastStatus === 'failed'}
+								<span class="badge failed">failed</span>
+							{:else if job.lastStatus === 'ok'}
+								<span class="badge ok">ok</span>
+							{:else if job.lastStatus === 'running'}
+								<span class="badge ok">running</span>
+							{:else}
+								<span class="badge">unknown</span>
+							{/if}
+						</td>
+						<td>
+							{#if job.enabled}
+								<time datetime={dateTimeAttr(job.nextRunAt)}>{formatDateTime(job.nextRunAt)}</time>
+							{:else}
+								—
+							{/if}
+						</td>
+						<td>
+							<time datetime={dateTimeAttr(job.lastRunAt)}>{formatDateTime(job.lastRunAt)}</time>
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
 {/if}
