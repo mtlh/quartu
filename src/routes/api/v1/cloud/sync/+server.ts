@@ -14,7 +14,8 @@ export const POST: RequestHandler = async ({ request }) => {
 	const db = getDb();
 	if (!db) return json({ error: 'database not configured' }, { status: 503 });
 
-	if (!(await verifyToken(db, token))) {
+	const verified = await verifyToken(db, token);
+	if (!verified) {
 		return json({ error: 'invalid token' }, { status: 401 });
 	}
 
@@ -29,7 +30,10 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ error: 'each job needs nativeId, name and cronExpr' }, { status: 400 });
 		}
 	}
-	const accepted = await syncCloudJobs(db, body.jobs);
+	const accepted = await syncCloudJobs(db, body.jobs, {
+		kind: 'machine',
+		ref: verified.machineId ?? verified.tokenId
+	});
 	const jobIds: Record<string, string> = {};
 	if (accepted > 0) {
 		const rows = await db

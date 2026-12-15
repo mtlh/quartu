@@ -1,4 +1,7 @@
 {
+	// Optional var: QUARTU_RUN_RETENTION_DAYS — run-retention window in days
+	// (unset/invalid → 90, "0" disables). Hourly bounded cleanup, never
+	// deletes a job's latest run. See workers/cron/src/index.ts.
 	"$schema": "../../node_modules/wrangler/config-schema.json",
 	"name": "quartu-cron",
 	"main": "src/index.ts",

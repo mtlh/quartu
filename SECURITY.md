@@ -45,3 +45,11 @@ Out of scope:
 - HSTS on HTTPS responses
 - Dependency audit in CI and weekly Dependabot updates
 - Wrangler local secret files (`.dev.vars*`) are gitignored
+- Secret-free audit trail (`audit_events`, migration `0005`): registry mutations record actor kind/ref,
+  action, target and a bounded summary only — never header values, request bodies, commands, run output,
+  or token material. Recording is best-effort and cannot break the mutation it logs.
+- Registry exports (`GET /api/v1/export`, Settings download, `quartu export`) exclude header values,
+  request bodies, local commands (fingerprint only) and token hashes by construction; treat an export
+  file as registry metadata, not as a credential backup.
+- Run retention (`QUARTU_RUN_RETENTION_DAYS` on the `quartu-cron` Worker, default 90 days, `0` disables)
+  deletes aged run rows in bounded batches and never a job's latest run.

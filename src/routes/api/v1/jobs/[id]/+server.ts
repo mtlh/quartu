@@ -1,19 +1,27 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
-import { deleteJob, getDb, getJob, listRuns, patchJob, verifyToken } from '#lib/server/db';
+import {
+	deleteJob,
+	getDb,
+	getJob,
+	getRunStats,
+	listRuns,
+	patchJob,
+	verifyToken
+} from '#lib/server/db';
 import { nextRuns } from '#lib/cron';
 
-type Authed = { db: D1Database } | { error: Response };
+type Authed = { db: D1Database; actor: { kind: 'machine'; ref: string } } | { error: Response };
 
 async function authed(request: Request): Promise<Authed> {
 	const token = bearerToken(request);
 	if (!token) return { error: json({ error: 'missing bearer token' }, { status: 401 }) };
 	const db = getDb();
 	if (!db) return { error: json({ error: 'database not configured' }, { status: 503 }) };
-	if (!(await verifyToken(db, token)))
-		return { error: json({ error: 'invalid token' }, { status: 401 }) };
-	return { db };
+	const verified = await verifyToken(db, token);
+	if (!verified) return { error: json({ error: 'invalid token' }, { status: 401 }) };
+	return { db, actor: { kind: 'machine', ref: verified.machineId ?? verified.tokenId } };
 }
 
 /** Job detail: the web /jobs/[id] data — definition, next-5 preview, run history. */
@@ -25,6 +33,7 @@ export const GET: RequestHandler = async ({ request, params }) => {
 	return json({
 		job,
 		runs: await listRuns(a.db, { jobId: job.id }),
+		stats: await getRunStats(a.db, { jobId: job.id }),
 		previews: job.enabled && job.cronExpr ? nextRuns(job.cronExpr, job.timezone, new Date(), 5) : []
 	});
 };
@@ -84,7 +93,7 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 	}
 	if (Object.keys(patch).length === 0)
 		return json({ error: 'no editable fields supplied' }, { status: 400 });
-	const result = await patchJob(a.db, params.id, patch);
+	const result = await patchJob(a.db, params.id, patch, a.actor);
 	if ('error' in result) {
 		return json({ error: result.error }, { status: result.error === 'job not found' ? 404 : 400 });
 	}
@@ -95,6 +104,7 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 export const DELETE: RequestHandler = async ({ request, params }) => {
 	const a = await authed(request);
 	if ('error' in a) return a.error;
-	if (!(await deleteJob(a.db, params.id))) return json({ error: 'job not found' }, { status: 404 });
+	if (!(await deleteJob(a.db, params.id, a.actor)))
+		return json({ error: 'job not found' }, { status: 404 });
 	return json({ ok: true, deleted: params.id });
 };

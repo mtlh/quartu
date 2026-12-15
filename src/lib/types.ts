@@ -45,6 +45,35 @@ export interface Run {
 	trigger: string;
 	stdout: string;
 	stderr: string;
+	/** finishedAt − startedAt in ms, or null when either bound is missing/unparseable. */
+	durationMs: number | null;
+}
+
+/** Aggregates over a stated trailing window (default 30 days). successRate is 0–1. */
+export interface RunStats {
+	windowDays: number;
+	runCount: number;
+	successCount: number;
+	failureCount: number;
+	/** successes / runs with a recorded exit code; null when there are none. */
+	successRate: number | null;
+	avgDurationMs: number | null;
+	maxDurationMs: number | null;
+}
+
+export type AuditActorKind = 'machine' | 'session' | 'system';
+
+/** One secret-free registry-mutation record (see migrations/0005). */
+export interface AuditEvent {
+	id: string;
+	actorKind: AuditActorKind;
+	/** Machine id / token id for machine actors; null for session/system. */
+	actorRef: string | null;
+	action: string;
+	targetType: string;
+	targetId: string | null;
+	summary: string;
+	createdAt: string;
 }
 
 export interface Machine {
