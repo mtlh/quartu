@@ -1,4 +1,4 @@
-import { isValidCron } from './cron';
+import { cronValidationError } from './cron';
 
 /**
  * Pure HTTP-job validation + execution helpers, shared by the web/server
@@ -294,8 +294,9 @@ export function validateHttpJob(input: {
 	const statusResult = validateExpectedStatus(input.expectedStatus ?? input.expectStatus);
 	if ('error' in statusResult) return statusResult;
 	const { expectedStatus } = statusResult;
-	if (!isValidCron(cronExpr)) {
-		return { error: `Invalid cron expression: ${cronExpr}` };
+	const cronError = cronValidationError(cronExpr);
+	if (cronError) {
+		return { error: `Invalid cron expression: ${cronExpr} — ${cronError}` };
 	}
 	try {
 		new Intl.DateTimeFormat('en-US', { timeZone: timezone });

@@ -1,6 +1,6 @@
 # Quartu — Design & Build Plan
 
-**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Governance & observability slice added (migration `0006`): secret-free audit trail, hourly run retention (`QUARTU_RUN_RETENTION_DAYS`, default 90), trailing-30-day run statistics, and versioned registry export/import (see §3/§8). Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
+**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Governance & observability slice added (migration `0006`): secret-free audit trail, hourly run retention (`QUARTU_RUN_RETENTION_DAYS`, default 90), trailing-30-day run statistics, and versioned registry export/import (see §3/§8). Extended cron dialect implemented in both parsers (JAN–DEC/SUN–SAT names, `@yearly`…`@hourly` aliases, `?`, dom `L`/`<day>W`, dow `<weekday>L`/`<weekday>#<n>`; 6/7-field seconds/year forms remain explicitly rejected — see §8). Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
 **Decisions locked:** registry-first execution · Windows-only local (v1) · Cloudflare-only cloud (v1) · private single-user access.
 
 > Implementation notes: SvelteKit 3 removed `event.platform` — bindings/secrets are read via
@@ -215,6 +215,21 @@ package sharing only the HTTP API contract. Release flow mirrors Pulse
   Prometheus/OpenTelemetry metrics exporters — the JSON stats/audit APIs
   (`GET /api/v1/stats`, `GET /api/v1/audit`) are the documented observability
   interface at personal-tool scale, deliberately not half-built exporters.
+- **Cron dialect (implemented):** 5 fields (`minute hour dom month dow`) with
+  `*`/steps/values/ranges/lists; JAN–DEC and SUN–SAT names anywhere a number
+  is allowed in month/dow (case-insensitive, mixed name/number ranges ok);
+  aliases `@yearly`/`@annually`, `@monthly`, `@weekly`, `@daily`/`@midnight`,
+  `@hourly`; `?` as whole-field wildcard in dom/dow (unrestricted, like `*`);
+  dom `L` (last day) and `<day>W` (nearest weekday within the month) and dow
+  `<weekday>L` (last such weekday) / `<weekday>#<n>` (n-th, 1–5) — specials
+  are whole-field only and count as restricted for the dom/dow OR rule. The
+  parser and matcher/nextRuns (incl. timezone/DST) are hand-rolled in
+  `src/lib/cron.ts` and mirrored in `cli/src/cron.ts` (validation +
+  normalisation for `install`); validation errors name the specific problem.
+- **Non-goal (cron):** 6/7-field seconds/year schedules, `L-<n>` offsets,
+  `LW`, week fields, `@reboot`. Seconds/year are rejected explicitly because
+  execution granularity is 1 minute (cron Worker trigger, native
+  schedulers) — a per-second schedule could not be honoured honestly.
 - **Risks:** Task Scheduler trigger variety (mitigated by verbatim preservation);
   Cloudflare Cron 1-minute granularity + Worker limits (HTTP jobs only);
   output truncation hiding failures (exit code is the source of truth);
