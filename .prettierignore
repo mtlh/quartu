@@ -9,3 +9,5 @@ bun.lockb
 /static/
 /worker-configuration.d.ts
 /cli/
+.pulse/
+.pulse-self/

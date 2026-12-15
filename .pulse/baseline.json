@@ -1,0 +1,245 @@
+{
+  "version": 3,
+  "results": {
+    "mobile::https://quartu.matthewtlharvey.workers.dev/": {
+      "url": "https://quartu.matthewtlharvey.workers.dev/",
+      "preset": "mobile",
+      "runs": 3,
+      "finalUrl": "https://quartu.matthewtlharvey.workers.dev/login?next=%2F",
+      "mainDocumentStatus": 200,
+      "capturedAt": "2026-12-15T18:18:23.926Z",
+      "lighthouseVersion": "13.8.0",
+      "chromeVersion": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+      "metrics": {
+        "lcp": 988.75965,
+        "cls": 0,
+        "tbt": 0,
+        "fcp": 988.75965,
+        "ttfb": 35,
+        "js": 50724,
+        "css": 0,
+        "fonts": 0,
+        "images": 0,
+        "total": 55527,
+        "requests": 14,
+        "failedRequests": 0,
+        "thirdPartyBytes": 0,
+        "thirdPartyRequests": 0,
+        "longTasks": 0,
+        "thirdPartyMainThread": 0,
+        "consoleErrors": 1,
+        "violations": 1
+      },
+      "lcpElement": {
+        "selector": "body > div#app > div.shell > p.subtitle",
+        "snippet": "<p class=\"subtitle\">"
+      },
+      "heaviest": [
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/gW45WA_A.js",
+          "resourceType": "Script",
+          "bytes": 19395,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/BE6q2g8y.js",
+          "resourceType": "Script",
+          "bytes": 16556,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/login?next=%2F",
+          "resourceType": "Document",
+          "bytes": 4420,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/D_2lWnvN.js",
+          "resourceType": "Script",
+          "bytes": 2663,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/nodes/0.DGUBN4tw.js",
+          "resourceType": "Script",
+          "bytes": 2311,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/DUTjbZNf.js",
+          "resourceType": "Script",
+          "bytes": 1670,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/entry/app.Bh4R7sgT.js",
+          "resourceType": "Script",
+          "bytes": 1564,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/DQdSiuDr.js",
+          "resourceType": "Script",
+          "bytes": 1465,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/nodes/6.H3cDkzue.js",
+          "resourceType": "Script",
+          "bytes": 1449,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        },
+        {
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/entry/start.MZCZqXlv.js",
+          "resourceType": "Script",
+          "bytes": 1082,
+          "thirdParty": false,
+          "statusCode": 200,
+          "failed": false
+        }
+      ],
+      "violations": [
+        {
+          "id": "landmark-one-main",
+          "title": "Document does not have a main landmark.",
+          "impact": "serious",
+          "nodes": [
+            {
+              "selector": "html",
+              "snippet": "<html lang=\"en\">"
+            }
+          ]
+        }
+      ],
+      "thirdPartyHeaviest": [],
+      "failedRequestDetails": [],
+      "thirdPartyCpu": [],
+      "consoleErrorDetails": [
+        {
+          "description": "Applying inline style violates the following Content Security Policy directive 'style-src 'self' 'nonce-5peKQf8XQXAyybBR5O5uhQ==''. Either the 'unsafe-inline' keyword, a hash ('sha256-S8qMpvofolR8Mpjy4kQvEm7m1q8clzU4dfDH0AmvZjo='), or a nonce ('nonce-...') is required to enable inline execution. Note that hashes do not apply to event handlers, style attributes and javascript: navigations unless the 'unsafe-hashes' keyword is present. The action has been blocked.",
+          "url": "https://quartu.matthewtlharvey.workers.dev/_app/immutable/chunks/gW45WA_A.js",
+          "line": 0,
+          "column": 29019
+        }
+      ],
+      "samples": [
+        {
+          "lcp": 1005.64125,
+          "cls": 0,
+          "tbt": 0,
+          "fcp": 1005.64125,
+          "ttfb": 32,
+          "js": 50724,
+          "css": 0,
+          "fonts": 0,
+          "images": 0,
+          "total": 55527,
+          "requests": 14,
+          "failedRequests": 0,
+          "thirdPartyBytes": 0,
+          "thirdPartyRequests": 0,
+          "longTasks": 0,
+          "thirdPartyMainThread": 0,
+          "consoleErrors": 1,
+          "violations": 1
+        },
+        {
+          "lcp": 988.75965,
+          "cls": 0,
+          "tbt": 0,
+          "fcp": 988.75965,
+          "ttfb": 36,
+          "js": 50752,
+          "css": 0,
+          "fonts": 0,
+          "images": 0,
+          "total": 55596,
+          "requests": 14,
+          "failedRequests": 0,
+          "thirdPartyBytes": 0,
+          "thirdPartyRequests": 0,
+          "longTasks": 0,
+          "thirdPartyMainThread": 0,
+          "consoleErrors": 1,
+          "violations": 1
+        },
+        {
+          "lcp": 983.4722,
+          "cls": 0,
+          "tbt": 0,
+          "fcp": 983.4722,
+          "ttfb": 35,
+          "js": 50648,
+          "css": 0,
+          "fonts": 0,
+          "images": 0,
+          "total": 55450,
+          "requests": 14,
+          "failedRequests": 0,
+          "thirdPartyBytes": 0,
+          "thirdPartyRequests": 0,
+          "longTasks": 0,
+          "thirdPartyMainThread": 0,
+          "consoleErrors": 1,
+          "violations": 1
+        }
+      ]
+    }
+  },
+  "actionResults": {
+    "action::cli-startup": {
+      "name": "cli-startup",
+      "label": "CLI startup",
+      "kind": "command",
+      "runs": 1,
+      "capturedAt": "2026-12-15T18:18:31.788Z",
+      "metrics": {
+        "versionMs": 88,
+        "helpMs": 96,
+        "doctorHelpMs": 102,
+        "listMs": 94,
+        "distBytes": 70058,
+        "cliJsBytes": 25627,
+        "duration": 3362.3338000000003
+      },
+      "samples": [
+        {
+          "versionMs": 88,
+          "helpMs": 96,
+          "doctorHelpMs": 102,
+          "listMs": 94,
+          "distBytes": 70058,
+          "cliJsBytes": 25627,
+          "duration": 3362.3338000000003
+        }
+      ],
+      "presentMetrics": [
+        "versionMs",
+        "helpMs",
+        "doctorHelpMs",
+        "listMs",
+        "distBytes",
+        "cliJsBytes",
+        "duration"
+      ]
+    }
+  }
+}

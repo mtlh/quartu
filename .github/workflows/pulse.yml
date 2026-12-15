@@ -1,0 +1,78 @@
+name: Pulse
+
+# pulse-audit adoption: CLI startup is gated on every PR (actions-only);
+# the deployed web page is audited against the committed baseline on main
+# (it audits the live site, so PR runs would only measure production).
+# See docs/benchmarks.md.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli-perf:
+    name: CLI startup budgets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix cli ci
+
+      - name: Build CLI (the bench measures cli/dist as shipped)
+        run: npm --prefix cli run build
+
+      - name: Audit CLI startup budgets
+        run: npx pulse audit -c .pulse-self.json --summary "$GITHUB_STEP_SUMMARY"
+
+  web:
+    name: Deployed web budgets
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chrome
+        run: |
+          curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
+          sudo apt-get update && sudo apt-get install -y /tmp/chrome.deb
+
+      - name: Build CLI (the cli-startup action in .pulse.json needs it)
+        run: |
+          npm --prefix cli ci
+          npm --prefix cli run build
+
+      - name: Pulse doctor
+        run: npx pulse doctor --skip-network
+
+      - name: Audit deployed web page + CLI startup
+        run: npx pulse audit --summary "$GITHUB_STEP_SUMMARY" --github-output

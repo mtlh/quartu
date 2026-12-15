@@ -1,0 +1,32 @@
+{
+	"preset": "mobile",
+	"runs": 1,
+	"timeoutMs": 180000,
+	"urls": [],
+	"actions": [
+		{
+			"name": "cli-startup",
+			"label": "CLI startup",
+			"kind": "command",
+			"command": "node",
+			"args": ["scripts/cli-bench.mjs"],
+			"runs": 1,
+			"timeoutMs": 180000,
+			"budgets": {
+				"duration": { "max": "90s", "regression": 25, "label": "CLI bench total" },
+				"versionMs": { "max": "400ms", "regression": 25, "label": "--version" },
+				"helpMs": { "max": "600ms", "regression": 25, "label": "--help" },
+				"doctorHelpMs": { "max": "600ms", "regression": 25, "label": "doctor --help" },
+				"listMs": { "max": "600ms", "regression": 25, "label": "list --json" },
+				"distBytes": {
+					"max": 262144,
+					"regression": 10,
+					"format": "bytes",
+					"label": "cli/dist size"
+				},
+				"cliJsBytes": { "max": 65536, "regression": 10, "format": "bytes", "label": "cli.js size" }
+			}
+		}
+	],
+	"report": { "outDir": ".pulse-self" }
+}
