@@ -85,9 +85,21 @@ describe('run command quoting', () => {
 			configPath: 'C:\\Users\\me\\.quartu\\config.json',
 			id: 'hello'
 		});
+		// Installed tasks are invoked by Task Scheduler, so the run is scheduled.
 		expect(tr).toBe(
-			'"C:\\Program Files\\nodejs\\node.exe" "C:\\tools\\quartu\\dist\\cli.js" -c "C:\\Users\\me\\.quartu\\config.json" run "hello"'
+			'"C:\\Program Files\\nodejs\\node.exe" "C:\\tools\\quartu\\dist\\cli.js" -c "C:\\Users\\me\\.quartu\\config.json" run "hello" --trigger scheduled'
 		);
+	});
+
+	it('honours an explicit manual trigger', () => {
+		const tr = buildRunCommand({
+			nodePath: 'node',
+			cliEntry: 'cli.js',
+			configPath: 'cfg.json',
+			id: 'hello',
+			trigger: 'manual'
+		});
+		expect(tr.endsWith('run "hello" --trigger manual')).toBe(true);
 	});
 
 	it('encodes embedded quotes so they cannot break the token', () => {

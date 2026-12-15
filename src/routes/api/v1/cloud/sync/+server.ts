@@ -21,8 +21,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!Array.isArray(body?.jobs)) {
-		return json({ error: 'jobs[] required' }, { status: 400 });
+	if (!Array.isArray(body?.jobs) || body.jobs.length === 0) {
+		// Empty payload would prune every imported cloud job (full-snapshot
+		// semantics) — refuse it; delete jobs individually instead.
+		return json({ error: 'jobs[] must be non-empty' }, { status: 400 });
 	}
 	for (const job of body.jobs) {
 		if (!job.nativeId || !job.name || !job.cronExpr) {

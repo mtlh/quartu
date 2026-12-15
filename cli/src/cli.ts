@@ -428,17 +428,25 @@ async function main(): Promise<void> {
 	const runCmd = new Command('run')
 		.description('Execute a job locally, capture output, and report the run to the server')
 		.argument('<id>', 'nativeId, project job id, or name')
-		.option('--timeout <ms>', 'timeout in milliseconds (default 600000)', (v: string) => v);
+		.option('--timeout <ms>', 'timeout in milliseconds (default 600000)', (v: string) => v)
+		.option('--trigger <trigger>', 'run trigger reported to the server: manual or scheduled (default manual; install passes scheduled)');
 	addCommon(runCmd);
 	runCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { timeout?: string };
+		const local = cmd.opts() as { timeout?: string; trigger?: string };
 		let timeoutMs = 600_000;
 		if (local.timeout !== undefined) {
 			timeoutMs = Number(local.timeout);
 			if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 				fail(opts, new ConfigError(`Invalid --timeout value: ${local.timeout}`));
 			}
+		}
+		let trigger: 'manual' | 'scheduled' = 'manual';
+		if (local.trigger !== undefined) {
+			if (local.trigger !== 'manual' && local.trigger !== 'scheduled') {
+				fail(opts, new ConfigError(`Invalid --trigger value: ${local.trigger} (expected manual or scheduled)`));
+			}
+			trigger = local.trigger;
 		}
 		try {
 			const project = loadProjectConfig(opts.config);
@@ -466,7 +474,7 @@ async function main(): Promise<void> {
 						stderr: result.stderr,
 						startedAt: result.startedAt,
 						finishedAt: result.finishedAt,
-						trigger: 'manual'
+						trigger
 					});
 					runId = report.runId;
 				} catch (e) {
@@ -485,6 +493,7 @@ async function main(): Promise<void> {
 					exitCode: result.exitCode,
 					signal: result.signal,
 					timedOut: result.timedOut,
+					trigger,
 					startedAt: result.startedAt,
 					finishedAt: result.finishedAt,
 					stdout: result.stdout,
@@ -572,7 +581,8 @@ async function main(): Promise<void> {
 				nodePath: process.execPath,
 				cliEntry: resolveCliEntry(),
 				configPath,
-				id: job.id
+				id: job.id,
+				trigger: 'scheduled'
 			});
 			const args = buildCreateArgs({ taskName, tr, schedule });
 			const command = formatSchtasksCommand(args);

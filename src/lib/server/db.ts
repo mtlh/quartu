@@ -83,11 +83,14 @@ export async function loadDashboard(
 ): Promise<DashboardData> {
 	if (!db) return demoData(target, jobId);
 	try {
-		const jobsRes = target
+		const targetValues =
+			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : null;
+		const jobsRes = targetValues
 			? await db
 					.prepare(
-						`${JOB_SELECT} WHERE j.target IN ('${target === 'cloud' ? "cloud','http" : 'local'}') ORDER BY j.enabled DESC, j.name`
+						`${JOB_SELECT} WHERE j.target IN (${targetValues.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
 					)
+					.bind(...targetValues)
 					.all<JobRow>()
 			: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
 		const jobs = (jobsRes.results ?? []).map(rowToJob);
@@ -130,7 +133,8 @@ export async function loadDashboard(
 			};
 		});
 		return { mode: 'live', jobs, runs, machines };
-	} catch {
+	} catch (err) {
+		console.error('loadDashboard failed, falling back to demo data:', err);
 		return demoData(target, jobId);
 	}
 }
@@ -189,7 +193,8 @@ export async function listTokens(db: Db): Promise<TokenInfo[]> {
 			createdAt: String(r['created_at'] ?? ''),
 			lastUsedAt: (r['last_used_at'] as string | null) ?? null
 		}));
-	} catch {
+	} catch (err) {
+		console.error('listTokens failed:', err);
 		return [];
 	}
 }
@@ -237,6 +242,43 @@ export async function upsertMachine(
 		.bind(id, name, os, cliVersion, now, now)
 		.run();
 	return id;
+}
+
+export async function machineIdForName(db: D1Database, name: string): Promise<string | null> {
+	const row = await db
+		.prepare('SELECT id FROM machines WHERE name = ?')
+		.bind(name)
+		.first<{ id: string }>();
+	return row?.id ?? null;
+}
+
+/**
+ * Token/machine binding enforcement: a bound token may only act for its own
+ * machine. Returns null when allowed (binding an unbound token on success),
+ * or an error message when the token is bound to a different (or any) machine.
+ */
+export async function checkAndBindTokenMachine(
+	db: D1Database,
+	verified: { machineId: string | null; tokenId: string },
+	requestedName: string
+): Promise<string | null> {
+	const existingId = await machineIdForName(db, requestedName);
+	if (verified.machineId) {
+		return verified.machineId === existingId ? null : 'token is bound to a different machine';
+	}
+	// Unbound token: may claim the named machine (created by caller via upsert).
+	return null;
+}
+
+export async function bindTokenToMachine(
+	db: D1Database,
+	tokenId: string,
+	machineId: string
+): Promise<void> {
+	await db
+		.prepare('UPDATE api_tokens SET machine_id = ? WHERE id = ? AND machine_id IS NULL')
+		.bind(machineId, tokenId)
+		.run();
 }
 
 /* ---------- sync ---------- */
@@ -429,17 +471,14 @@ export async function recordRun(
 		trigger: string;
 	}
 ): Promise<string | null> {
-	const job = input.machineId
-		? await db
-				.prepare(
-					'SELECT id FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1'
-				)
-				.bind(input.machineId, input.nativeId)
-				.first<{ id: string }>()
-		: await db
-				.prepare('SELECT id FROM jobs WHERE native_id = ? ORDER BY created_at DESC LIMIT 1')
-				.bind(input.nativeId)
-				.first<{ id: string }>();
+	// Machine-scoped only: an unbound token must not forge runs for any machine.
+	if (!input.machineId) return null;
+	const job = await db
+		.prepare(
+			'SELECT id FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1'
+		)
+		.bind(input.machineId, input.nativeId)
+		.first<{ id: string }>();
 	if (!job) return null;
 	const id = crypto.randomUUID();
 	const now = new Date().toISOString();

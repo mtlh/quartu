@@ -129,9 +129,11 @@ export interface BuildRunCommandInput {
 	cliEntry: string;
 	configPath: string;
 	id: string;
+	/** Defaults to 'scheduled': installed tasks are invoked by Task Scheduler. */
+	trigger?: 'manual' | 'scheduled';
 }
 
-/** The /tr value: "<node>" "<cli>" -c "<config>" run "<id>" (each token quoted). */
+/** The /tr value: "<node>" "<cli>" -c "<config>" run "<id>" --trigger scheduled. */
 export function buildRunCommand(input: BuildRunCommandInput): string {
 	return [
 		quoteWindowsArg(input.nodePath),
@@ -139,7 +141,9 @@ export function buildRunCommand(input: BuildRunCommandInput): string {
 		'-c',
 		quoteWindowsArg(input.configPath),
 		'run',
-		quoteWindowsArg(input.id)
+		quoteWindowsArg(input.id),
+		'--trigger',
+		input.trigger ?? 'scheduled'
 	].join(' ');
 }
 

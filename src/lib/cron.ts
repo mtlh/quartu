@@ -79,6 +79,7 @@ export function isValidCron(expr: string): boolean {
 }
 
 interface TzParts {
+	year: number;
 	minute: number;
 	hour: number;
 	dayOfMonth: number;
@@ -96,22 +97,34 @@ const WEEKDAYS: Record<string, number> = {
 	Sat: 6
 };
 
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(timeZone: string): Intl.DateTimeFormat {
+	let fmt = formatterCache.get(timeZone);
+	if (!fmt) {
+		fmt = new Intl.DateTimeFormat('en-US', {
+			timeZone,
+			weekday: 'short',
+			year: 'numeric',
+			month: 'numeric',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: 'numeric',
+			hour12: false
+		});
+		formatterCache.set(timeZone, fmt);
+	}
+	return fmt;
+}
+
 function partsInTimeZone(date: Date, timeZone: string): TzParts {
-	const fmt = new Intl.DateTimeFormat('en-US', {
-		timeZone,
-		weekday: 'short',
-		year: 'numeric',
-		month: 'numeric',
-		day: 'numeric',
-		hour: 'numeric',
-		minute: 'numeric',
-		hour12: false
-	});
+	const fmt = formatterFor(timeZone);
 	const out: Record<string, string> = {};
 	for (const p of fmt.formatToParts(date)) out[p.type] = p.value;
 	let hour = Number(out['hour']);
 	if (hour === 24) hour = 0;
 	return {
+		year: Number(out['year']),
 		minute: Number(out['minute']),
 		hour,
 		dayOfMonth: Number(out['day']),
@@ -130,6 +143,23 @@ function matchesParts(parts: CronParts, p: TzParts): boolean {
 	return domOk && dowOk;
 }
 
+/** True when both instants fall in the same wall-clock minute in `timeZone` (DST fall-back repeats). */
+export function sameWallMinute(a: Date, b: Date, timeZone = 'UTC'): boolean {
+	try {
+		const pa = partsInTimeZone(a, timeZone);
+		const pb = partsInTimeZone(b, timeZone);
+		return (
+			pa.year === pb.year &&
+			pa.month === pb.month &&
+			pa.dayOfMonth === pb.dayOfMonth &&
+			pa.hour === pb.hour &&
+			pa.minute === pb.minute
+		);
+	} catch {
+		return false;
+	}
+}
+
 export function cronMatches(expr: string, date: Date, timeZone = 'UTC'): boolean {
 	const parsed = parseCron(expr);
 	if (!parsed) return false;
@@ -140,7 +170,31 @@ export function cronMatches(expr: string, date: Date, timeZone = 'UTC'): boolean
 	}
 }
 
-/** Next `count` run instants strictly after `from`, scanning minute by minute (≤370 days ahead). */
+/** Convert a wall-clock time in `timeZone` to a UTC instant (offset iterated twice). */
+function zonedTimeToUtc(
+	year: number,
+	month: number,
+	day: number,
+	hour: number,
+	minute: number,
+	timeZone: string
+): Date {
+	const desired = Date.UTC(year, month - 1, day, hour, minute);
+	let guess = desired;
+	for (let i = 0; i < 2; i++) {
+		const p = partsInTimeZone(new Date(guess), timeZone);
+		const asUtc = Date.UTC(p.year, p.month - 1, p.dayOfMonth, p.hour, p.minute);
+		guess += desired - asUtc;
+	}
+	return new Date(guess);
+}
+
+/**
+ * Next `count` run instants strictly after `from` (≤370 days ahead).
+ * Iterates calendar days in the target timezone × matching hour/minute
+ * combos — O(days), not O(minutes) — so rare schedules stay cheap on Workers.
+ * Ambiguous DST fall-back times resolve to a single instant.
+ */
 export function nextRuns(
 	expr: string,
 	timeZone = 'UTC',
@@ -155,16 +209,37 @@ export function nextRuns(
 	} catch {
 		validTz = 'UTC';
 	}
+	const start = partsInTimeZone(from, validTz);
+	const hours = [...parsed.hour].sort((a, b) => a - b);
+	const minutes = [...parsed.minute].sort((a, b) => a - b);
 	const results: string[] = [];
-	const cursor = new Date(from);
-	cursor.setUTCSeconds(0, 0);
-	cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
-	const limit = 370 * 24 * 60;
-	for (let i = 0; i < limit && results.length < count; i++) {
-		if (matchesParts(parsed, partsInTimeZone(cursor, validTz))) {
-			results.push(cursor.toISOString());
+	// Calendar-day cursor in the target timezone, advanced via UTC date math on Y/M/D.
+	let dayCursor = Date.UTC(start.year, start.month - 1, start.dayOfMonth);
+	for (let d = 0; d < 370 && results.length < count; d++) {
+		const date = new Date(dayCursor);
+		const y = date.getUTCFullYear();
+		const m = date.getUTCMonth() + 1;
+		const dom = date.getUTCDate();
+		const dow = date.getUTCDay();
+		dayCursor += 24 * 60 * 60 * 1000;
+		if (!parsed.month.has(m)) continue;
+		const domOk = parsed.dayOfMonth.has(dom);
+		const dowOk = parsed.dayOfWeek.has(dow);
+		const dayMatches =
+			parsed.domRestricted && parsed.dowRestricted ? domOk || dowOk : domOk && dowOk;
+		if (!dayMatches) continue;
+		const dayInstants: number[] = [];
+		for (const h of hours) {
+			for (const mi of minutes) {
+				const instant = zonedTimeToUtc(y, m, dom, h, mi, validTz);
+				if (instant.getTime() > from.getTime()) dayInstants.push(instant.getTime());
+			}
 		}
-		cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
+		dayInstants.sort((a, b) => a - b);
+		for (const t of dayInstants) {
+			if (results.length >= count) break;
+			results.push(new Date(t).toISOString());
+		}
 	}
 	return results;
 }

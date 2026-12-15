@@ -22,6 +22,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	const verified = await verifyToken(db, token);
 	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
 
+	if (!verified.machineId) {
+		return json({ error: 'machine token not bound yet — run quartu sync first' }, { status: 403 });
+	}
+
 	const body = (await request.json().catch(() => null)) as Body | null;
 	if (!body?.nativeId || typeof body.exitCode !== 'number') {
 		return json({ error: 'nativeId and numeric exitCode required' }, { status: 400 });

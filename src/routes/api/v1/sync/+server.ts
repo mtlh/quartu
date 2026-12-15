@@ -1,7 +1,15 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
-import { getDb, syncJobs, upsertMachine, verifyToken, type SyncJobInput } from '#lib/server/db';
+import {
+	bindTokenToMachine,
+	checkAndBindTokenMachine,
+	getDb,
+	syncJobs,
+	upsertMachine,
+	verifyToken,
+	type SyncJobInput
+} from '#lib/server/db';
 
 interface Body {
 	machine?: { name?: string; os?: string; cliVersion?: string };
@@ -26,18 +34,24 @@ export const POST: RequestHandler = async ({ request }) => {
 		}
 	}
 
+	const bindError = await checkAndBindTokenMachine(db, verified, body.machine.name);
+	if (bindError) return json({ error: bindError }, { status: 403 });
+
 	const machineId = await upsertMachine(
 		db,
 		body.machine.name,
 		body.machine.os ?? '',
 		body.machine.cliVersion ?? ''
 	);
-	if (!verified.machineId) {
-		await db
-			.prepare('UPDATE api_tokens SET machine_id = ? WHERE id = ?')
-			.bind(machineId, verified.tokenId)
-			.run();
-	}
-	const jobIds = await syncJobs(db, machineId, body.jobs);
+	if (!verified.machineId) await bindTokenToMachine(db, verified.tokenId, machineId);
+	// Server forces the local/imported shape: a machine token can never
+	// register cloud/HTTP (server-executed) jobs or forge url/source fields.
+	const forcedJobs = body.jobs.map((job) => ({
+		...job,
+		target: 'local',
+		source: 'imported',
+		url: null
+	}));
+	const jobIds = await syncJobs(db, machineId, forcedJobs);
 	return json({ machineId, jobIds, accepted: body.jobs.length });
 };

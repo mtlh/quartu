@@ -19,7 +19,18 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.ownerAuthed = authed;
 
 	const path = event.url.pathname;
-	const isPublic = path === '/login' || path.startsWith('/api/') || path.startsWith('/_app/');
+	const isApi = path.startsWith('/api/');
+
+	// Fail closed: a DB-bound deployment without an owner token must not
+	// serve the control plane open. Local dev opts in via QUARTU_ALLOW_OPEN=1.
+	if (!isApi && env.DB && !ownerToken(env) && env.QUARTU_ALLOW_OPEN !== '1') {
+		return new Response(
+			'Quartu is not configured: set the QUARTU_OWNER_TOKEN secret (or QUARTU_ALLOW_OPEN=1 for local demo).',
+			{ status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }
+		);
+	}
+
+	const isPublic = path === '/login' || isApi || path.startsWith('/_app/');
 	if (ownerToken(env) && !authed && !isPublic) {
 		redirect(303, `/login?next=${encodeURIComponent(path)}`);
 	}

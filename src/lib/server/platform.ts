@@ -9,6 +9,8 @@ export interface QuartuEnv {
 	QUARTU_OWNER_TOKEN?: string;
 	/** Optional webhook POSTed (JSON) when a job run fails. Set via `wrangler secret put`. */
 	QUARTU_ALERT_WEBHOOK_URL?: string;
+	/** Local-dev only: explicitly allow serving pages with no owner token. Never set in production. */
+	QUARTU_ALLOW_OPEN?: string;
 }
 
 export function cloudflareEnv(): QuartuEnv {

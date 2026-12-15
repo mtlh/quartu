@@ -26,6 +26,8 @@ export interface SyncJobInput {
 	target: 'local';
 	nextRunAt: string | null;
 	lastStatus: string | null;
+	/** Verbatim native schedule (e.g. Task Scheduler trigger text); server binds it. */
+	nativeSchedule?: string | null;
 }
 
 export interface SyncRequest {

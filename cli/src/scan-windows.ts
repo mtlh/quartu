@@ -218,6 +218,11 @@ function lastStatusFrom(lastResult: string, status: string): string | null {
 	return 'failed';
 }
 
+/** True for Task Scheduler tasks under Quartu's own \Quartu\ namespace. */
+export function isQuartuWrapperTaskId(nativeId: string): boolean {
+	return /^\\quartu\\/i.test(nativeId.trim());
+}
+
 export function parseSchtasksCsv(csv: string): ScannedJob[] {
 	const rows = parseCsv(csv);
 	if (rows.length < 2) return [];
@@ -234,6 +239,10 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 		if (!nativeId) continue;
 		// schtasks repeats the header row before each folder group in /v output.
 		if (/^taskname$/i.test(nativeId.trim())) continue;
+		// Never import Quartu's own \Quartu\<id> wrapper tasks (created by
+		// `quartu install`): they invoke `quartu run`, so syncing them would
+		// create recursive/duplicate registry entries for the same job.
+		if (isQuartuWrapperTaskId(nativeId)) continue;
 		const status = get(row, 'Status');
 		const scheduledState = get(row, 'Scheduled Task State');
 		const enabled = !/disabled/i.test(status) && !/disabled/i.test(scheduledState);
@@ -332,6 +341,7 @@ export function toSyncJob(job: ScannedJob): SyncJobInput {
 		source: 'imported',
 		target: 'local',
 		nextRunAt: job.nextRunAt,
-		lastStatus: job.lastStatus
+		lastStatus: job.lastStatus,
+		nativeSchedule: job.nativeSchedule
 	};
 }

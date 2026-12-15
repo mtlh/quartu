@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, parseSchtasksCsv, scheduleToCron } from '../src/scan-windows.js';
+import {
+	isQuartuWrapperTaskId,
+	parseCsv,
+	parseSchtasksCsv,
+	scheduleToCron,
+	toSyncJob
+} from '../src/scan-windows.js';
 
 describe('parseCsv', () => {
 	it('handles quoted commas and escaped quotes', () => {
@@ -157,6 +163,62 @@ describe('parseSchtasksCsv -> jobs', () => {
 		);
 		expect(jobs[0]?.cronExpr).toBeNull();
 		expect(jobs[0]?.nativeSchedule).toContain('At logon time');
+	});
+
+	it('filters out Quartu wrapper tasks (self-import guard)', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Quartu\\hello',
+					Status: 'Ready',
+					'Task To Run': '"node" "cli.js" run "hello"',
+					'Schedule Type': 'Daily ',
+					'Start Time': '03:00:00',
+					Days: 'Every 1 day(s)'
+				},
+				{
+					TaskName: '\\quartu\\lower',
+					Status: 'Ready',
+					'Task To Run': 'x.exe',
+					'Schedule Type': 'Daily ',
+					'Start Time': '04:00:00',
+					Days: 'Every 1 day(s)'
+				},
+				{
+					TaskName: '\\Real Task',
+					Status: 'Ready',
+					'Task To Run': 'x.exe',
+					'Schedule Type': 'Daily ',
+					'Start Time': '05:00:00',
+					Days: 'Every 1 day(s)'
+				}
+			])
+		);
+		expect(jobs.map((j) => j.nativeId)).toEqual(['\\Real Task']);
+		expect(isQuartuWrapperTaskId('\\Quartu\\hello')).toBe(true);
+		expect(isQuartuWrapperTaskId(' \\QUARTU\\x')).toBe(true);
+		expect(isQuartuWrapperTaskId('\\QuartuX\\sneaky')).toBe(false);
+		expect(isQuartuWrapperTaskId('\\Microsoft\\Windows\\Foo')).toBe(false);
+	});
+
+	it('toSyncJob includes nativeSchedule', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Sched Task',
+					Status: 'Ready',
+					'Task To Run': 'x.exe',
+					Schedule: 'At logon time',
+					'Schedule Type': 'At logon time',
+					'Start Time': 'N/A'
+				}
+			])
+		);
+		const syncJob = toSyncJob(jobs[0] as (typeof jobs)[0]);
+		expect(syncJob.nativeSchedule).toContain('At logon time');
+		expect(syncJob.nativeId).toBe('\\Sched Task');
+		expect(syncJob.source).toBe('imported');
+		expect(syncJob.target).toBe('local');
 	});
 
 	it('maps weekly tasks to a weekday cron', () => {
