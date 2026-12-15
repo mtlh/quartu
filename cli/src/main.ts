@@ -895,7 +895,7 @@ export function createProgram(): Command {
 
 	// ---------- status (web overview) ----------
 	const statusCmd = new Command('status')
-		.description('Registry overview like the web home page: counts, failing jobs, upcoming, machines')
+		.description('Registry overview like the web overview page: counts, failing jobs, upcoming, machines')
 		.option('--offline', 'summarise local project + snapshot only (no server call)');
 	addCommon(statusCmd);
 	statusCmd.action(async (_options: unknown, cmd: Command) => {
