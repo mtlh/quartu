@@ -8,5 +8,13 @@
 		"binding": "ASSETS",
 		"directory": ".svelte-kit/cloudflare/assets"
 	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "quartu",
+			"database_id": "ee89e68a-11e3-4317-be1b-1d7aeff143c0",
+			"migrations_dir": "migrations"
+		}
+	],
 	"previews": {}
 }

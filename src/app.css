@@ -45,16 +45,232 @@
 body {
 	margin: 0;
 	min-height: 100dvh;
-	display: grid;
-	place-items: center;
-	padding: 2rem 1rem;
 	color: var(--text);
 	background: radial-gradient(circle at 50% 0%, rgb(255 62 0 / 12%), transparent 55%), var(--bg);
 	-webkit-font-smoothing: antialiased;
 }
 
 button:focus-visible,
-a:focus-visible {
+a:focus-visible,
+input:focus-visible {
 	outline: 2px solid var(--brand);
 	outline-offset: 2px;
+}
+
+/* ---- Quartu dashboard ---- */
+.shell {
+	width: min(100% - 2rem, 72rem);
+	margin: 0 auto;
+	padding: 0 0 3rem;
+}
+.topbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1.25rem;
+	padding: 1rem 0;
+	border-bottom: 1px solid var(--border);
+	margin-bottom: 1.5rem;
+}
+.topbar .brand {
+	font-weight: 700;
+	font-size: 1.25rem;
+	letter-spacing: -0.02em;
+	color: var(--text);
+	text-decoration: none;
+}
+.topbar .brand span {
+	color: var(--brand);
+}
+.topbar nav {
+	display: flex;
+	gap: 0.25rem;
+	flex-wrap: wrap;
+}
+.topbar nav a {
+	color: var(--muted);
+	text-decoration: none;
+	font-weight: 600;
+	padding: 0.35rem 0.75rem;
+	border-radius: 999px;
+}
+.topbar nav a:hover {
+	background: var(--card);
+	color: var(--text);
+}
+.topbar nav a[aria-current='page'] {
+	background: var(--brand);
+	color: #fff;
+}
+.banner {
+	border: 1px solid var(--brand);
+	background: var(--card);
+	border-radius: 0.75rem;
+	padding: 0.75rem 1rem;
+	margin-bottom: 1.25rem;
+	font-size: 0.9rem;
+}
+.banner code {
+	background: var(--bg);
+	padding: 0.1rem 0.35rem;
+	border-radius: 0.35rem;
+}
+h1.page-title {
+	font-size: clamp(1.6rem, 4vw, 2.2rem);
+	letter-spacing: -0.03em;
+	margin: 0 0 0.25rem;
+}
+.subtitle {
+	color: var(--muted);
+	margin: 0 0 1.5rem;
+}
+.stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+	gap: 1rem;
+	margin-bottom: 1.5rem;
+}
+.stat {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 1rem;
+	padding: 1rem 1.25rem;
+}
+.stat .num {
+	font-size: 1.9rem;
+	font-weight: 700;
+	letter-spacing: -0.03em;
+}
+.stat .label {
+	color: var(--muted);
+	font-size: 0.85rem;
+	font-weight: 600;
+}
+.card {
+	background: var(--card);
+	border: 1px solid var(--border);
+	border-radius: 1rem;
+	padding: 1rem 1.25rem;
+	margin-bottom: 1.25rem;
+	overflow-x: auto;
+}
+.card h2 {
+	margin: 0 0 0.75rem;
+	font-size: 1.05rem;
+}
+table.jobs {
+	border-collapse: collapse;
+	width: 100%;
+	font-size: 0.92rem;
+}
+table.jobs th,
+table.jobs td {
+	text-align: left;
+	padding: 0.55rem 0.6rem;
+	border-bottom: 1px solid var(--border);
+	vertical-align: top;
+}
+table.jobs th {
+	color: var(--muted);
+	font-size: 0.78rem;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+table.jobs a {
+	color: var(--brand);
+	font-weight: 600;
+	text-decoration: none;
+}
+table.jobs a:hover {
+	text-decoration: underline;
+}
+.badge {
+	display: inline-block;
+	font-size: 0.75rem;
+	font-weight: 700;
+	padding: 0.12rem 0.5rem;
+	border-radius: 999px;
+	border: 1px solid var(--border);
+	color: var(--muted);
+	white-space: nowrap;
+}
+.badge.ok {
+	color: #16a34a;
+	border-color: #16a34a;
+}
+.badge.failed {
+	color: #dc2626;
+	border-color: #dc2626;
+}
+.badge.off {
+	opacity: 0.55;
+}
+.mono {
+	font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+	font-size: 0.85em;
+	word-break: break-all;
+}
+.muted {
+	color: var(--muted);
+}
+.btn {
+	display: inline-block;
+	font: inherit;
+	font-weight: 600;
+	color: #fff;
+	background: var(--brand);
+	border: 0;
+	border-radius: 999px;
+	cursor: pointer;
+	padding: 0.5rem 1.1rem;
+	text-decoration: none;
+}
+.btn:hover {
+	background: var(--brand-hover);
+}
+.btn.secondary {
+	background: var(--card);
+	color: var(--text);
+	border: 1px solid var(--border);
+}
+.btn.secondary:hover {
+	border-color: var(--brand);
+}
+pre.output {
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 0.75rem;
+	padding: 0.75rem 1rem;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: 0.85rem;
+	max-height: 20rem;
+	overflow: auto;
+}
+input.text {
+	font: inherit;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: 0.6rem;
+	background: var(--card);
+	color: var(--text);
+	min-width: 16rem;
+}
+.empty {
+	color: var(--muted);
+	padding: 1rem 0;
+}
+.dl {
+	display: grid;
+	grid-template-columns: 10rem 1fr;
+	gap: 0.4rem 1rem;
+	margin: 0;
+}
+.dl dt {
+	color: var(--muted);
+	font-weight: 600;
+}
+.dl dd {
+	margin: 0;
+	word-break: break-word;
 }

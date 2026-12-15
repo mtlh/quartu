@@ -1,120 +1,77 @@
 <script lang="ts">
-	import logo from '#lib/assets/favicon.svg';
+	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import JobTable from '#lib/components/JobTable.svelte';
+	import type { PageProps } from './$types';
 
-	let { data } = $props();
-
-	let count = $state(0);
+	let { data }: PageProps = $props();
 </script>
 
 <svelte:head>
-	<title>Quartu</title>
-	<meta name="description" content="A SvelteKit starter deployed on Cloudflare Workers" />
+	<title>Quartu — overview</title>
 </svelte:head>
 
-<main>
-	<img class="logo" src={logo} alt="Svelte logo" width="96" height="115" />
+<h1 class="page-title">Overview</h1>
+<p class="subtitle">Every cron you own, in one place.</p>
 
-	<h1>Welcome to SvelteKit</h1>
-	<p class="subtitle">On Cloudflare Workers</p>
+<DemoBanner mode={data.mode} />
 
-	<button onclick={() => (count += 5)}>Click me: {count}</button>
+<div class="stats">
+	<div class="stat">
+		<div class="num">{data.counts.local}</div>
+		<div class="label">Local jobs</div>
+	</div>
+	<div class="stat">
+		<div class="num">{data.counts.cloud}</div>
+		<div class="label">Cloud jobs</div>
+	</div>
+	<div class="stat">
+		<div class="num">{data.counts.failed}</div>
+		<div class="label">Failing now</div>
+	</div>
+	<div class="stat">
+		<div class="num">{data.counts.onlineMachines}/{data.machines.length}</div>
+		<div class="label">Machines online</div>
+	</div>
+</div>
 
-	<p class="api">
-		<span class="dot" aria-hidden="true"></span>
-		{data.message}
-	</p>
+{#if data.failed.length > 0}
+	<section class="card">
+		<h2>⚠ Needs attention</h2>
+		<JobTable jobs={data.failed} />
+	</section>
+{/if}
 
-	<p class="hint">
-		Edit <code>src/routes/+page.svelte</code> to get started.
-	</p>
-</main>
+<section class="card">
+	<h2>Coming up</h2>
+	<JobTable jobs={data.upcoming} />
+</section>
 
-<style>
-	main {
-		width: min(100% - 2rem, 40rem);
-		padding: 3rem 2rem;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 1rem;
-		text-align: center;
-		background: var(--card);
-		border: 1px solid var(--border);
-		border-radius: 1.5rem;
-		box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 8%);
-	}
-
-	.logo {
-		height: auto;
-		filter: drop-shadow(0 0.75rem 1.5rem rgb(255 62 0 / 25%));
-	}
-
-	h1 {
-		margin: 0.5rem 0 0;
-		font-size: clamp(2rem, 5vw, 2.75rem);
-		letter-spacing: -0.03em;
-	}
-
-	.subtitle {
-		margin: 0;
-		font-size: 1.125rem;
-		color: var(--muted);
-	}
-
-	button {
-		margin-top: 1rem;
-		padding: 0.75rem 1.5rem;
-		font: inherit;
-		font-weight: 600;
-		color: white;
-		background: var(--brand);
-		border: 0;
-		border-radius: 999px;
-		cursor: pointer;
-		transition:
-			transform 120ms ease,
-			background 120ms ease;
-	}
-
-	button:hover {
-		background: var(--brand-hover);
-	}
-
-	button:active {
-		transform: scale(0.97);
-	}
-
-	.api {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin: 1rem 0 0;
-		padding: 0.5rem 0.875rem;
-		font-size: 0.875rem;
-		color: var(--muted);
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 999px;
-	}
-
-	.dot {
-		width: 0.5rem;
-		height: 0.5rem;
-		border-radius: 50%;
-		background: #22c55e;
-	}
-
-	.hint {
-		margin: 0.5rem 0 0;
-		font-size: 0.875rem;
-		color: var(--muted);
-	}
-
-	code {
-		padding: 0.125rem 0.375rem;
-		font-size: 0.8125rem;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 0.375rem;
-	}
-</style>
+<section class="card">
+	<h2>Machines</h2>
+	{#if data.machines.length === 0}
+		<p class="empty">
+			No machines registered. Create a token in Settings, then run <span class="mono">
+				quartu init
+			</span> on a machine.
+		</p>
+	{:else}
+		<table class="jobs">
+			<thead>
+				<tr><th>Machine</th><th>OS</th><th>CLI</th><th>Last seen</th><th></th></tr>
+			</thead>
+			<tbody>
+				{#each data.machines as m (m.id)}
+					<tr>
+						<td>{m.name}</td>
+						<td class="mono">{m.os || '—'}</td>
+						<td class="mono">{m.cliVersion || '—'}</td>
+						<td>{m.lastSeenAt ? new Date(m.lastSeenAt).toLocaleString() : 'never'}</td>
+						<td>
+							<span class="badge {m.online ? 'ok' : ''}">{m.online ? 'online' : 'offline'}</span>
+						</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{/if}
+</section>
