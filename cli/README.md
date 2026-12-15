@@ -1,8 +1,9 @@
 # @mtlh/quartu
 
-Quartu CLI — discover local cron jobs (Windows Task Scheduler in v1) and sync them to your
-[Quartu](https://example.invalid) registry. Registry-first: the CLI discovers and reports;
-the web app views/edits definitions. It never executes server-pushed commands.
+Quartu CLI — the second access point to the same registry the web app shows: set up local jobs
+(Windows Task Scheduler in v1) and HTTP (web) cron jobs, sync them, and browse/edit jobs, runs and
+machines from the terminal. Registry-first: the CLI discovers and reports; it never executes
+server-pushed commands (HTTP jobs are fired by the `quartu-cron` Worker, local jobs on the machine).
 
 ## Quick start
 
@@ -12,6 +13,9 @@ npx @mtlh/quartu doctor
 npx @mtlh/quartu scan
 npx @mtlh/quartu sync
 npx @mtlh/quartu list
+npx @mtlh/quartu status
+npx @mtlh/quartu add-http health-ping --url https://example.com/healthz --cron "*/15 * * * *"
+npx @mtlh/quartu add nightly-backup --name "Nightly backup" --cron "0 3 * * *" --cmd backup.cmd --install --sync
 ```
 
 Or install globally: `npm i -g @mtlh/quartu`, then use `quartu`.
@@ -53,7 +57,15 @@ leave the machine — only the references are synced.
 | `quartu scan [--dry-run]`                                                                              | List **opt-in** Windows Task Scheduler tasks (read-only): only tasks under the `\Quartu\` folder are imported — create a task there manually or via `install`; everything else on the machine is ignored. Trigger→cron mapping is best-effort: daily/weekly/monthly map to cron expressions; other triggers import as non-cron with the native schedule preserved verbatim. |
 | `quartu sync [--dry-run]`                                                                              | Heartbeat, then push the snapshot via `POST /api/v1/sync`: opt-in `\Quartu\` tasks plus jobs defined in a project `.quartu.json` (unless an installed wrapper already covers them). **Metadata-only**: name, schedule, enabled, timezone, next/last status — never the command itself (only its SHA-256 fingerprint, so the registry can show "changed" without seeing paths/args/secrets) and never `cwd`. `--dry-run` shows added/changed/removed vs the last snapshot without calling the server. Saves local state on success (plaintext commands stay in local `state.json` only, so `run` still works offline). |
 | `quartu import-cloudflare [paths...] [--dry-run]`                                                      | Scan paths (default cwd, recursively) for `wrangler.toml`/`wrangler.json`/`wrangler.jsonc` and sync their Cron Triggers via `POST /api/v1/cloud/sync`. `--dry-run` lists jobs without calling the server.                |
-| `quartu list [--local]`                                                                                | Local view (project jobs + last sync snapshot). Works offline.                                                                                                                                                   |
+| `quartu list [--local\|--cloud\|--http] [--offline]`                                                  | Registry jobs from the server (web `/local` + `/cloud` views; `--cloud` = cloud + HTTP). Falls back to the local view (project jobs + last sync snapshot) when no config / server unreachable (except `--cloud`/`--http`); `--offline` forces the local view. Works offline. |
+| `quartu status [--offline]`                                                                            | Web-overview twin: local/cloud counts, failing jobs, coming up, machines online. `--offline` summarises local jobs only.                                                                                           |
+| `quartu machines`                                                                                      | Registered machines with online/last-seen state (web overview).                                                                                                                                                      |
+| `quartu show <id>`                                                                                     | One job like the web job page: schedule + timezone, command (fingerprint for local) or URL, next-run preview, recent run history. Resolves by server id, nativeId, or name; offline fallback shows the local definition. |
+| `quartu runs [--job <ref>] [--limit <n>]`                                                              | Recent run history from the registry (web `/runs`), newest first.                                                                                                                                                    |
+| `quartu add <id> --cron "<expr>" --cmd "<cmd>" [--name <label>] [--cwd <path>] [--env K=V...] [--install] [--sync] [--force] [--out <path>]` | Add/replace a **local** job in `.quartu.json` (walked up from cwd, else `./.quartu.json`) — no hand-editing JSON. `--install` also creates the `\Quartu\<id>` scheduled task; `--sync` also pushes to the registry. Duplicate ids need `--force`. |
+| `quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--disabled]`                    | Create an **HTTP (web) cron job** in the registry — the CLI twin of the web `/cloud` form, same validation. The `quartu-cron` Worker fires it every minute. Alias: `create-http`.                                        |
+| `quartu enable <id>` / `quartu disable <id>`                                                           | Toggle a registry job (web job-page toggle). For local jobs this is the registry flag only — the native entry is changed by `install`/`uninstall`, exactly like the web.                                                   |
+| `quartu delete <id> [--uninstall] [--force] [--dry-run]` (alias `rm`)                                  | Delete a job: local project jobs are removed from `.quartu.json` (`--uninstall` also deletes the `\Quartu\<id>` task; next `sync` prunes the row); HTTP/manual registry jobs are deleted server-side. Imported local rows need `--force` (they would otherwise reappear on sync). |
 | `quartu run <id> [--timeout <ms>] [--trigger manual\|scheduled]`                                      | Execute a job (by nativeId or project id) locally, capture stdout/stderr (capture capped at ~256KB/stream in memory) and show it **locally only**; report just exit code + timing via `POST /api/v1/runs` — output is never uploaded or stored server-side. Default timeout 10 minutes; on timeout the whole process tree is killed. `install` passes `--trigger scheduled`. |
 | `quartu install <id> [--cron <expr>] [--name <label>] [--dry-run]`                                     | Create/replace a native `\Quartu\<id>` Task Scheduler entry (`schtasks /create /f`) that invokes `quartu run <id>` on the job's (or overridden) schedule, so it executes unattended. Windows only. Re-installing overwrites the Quartu task. |
 | `quartu uninstall <id> [--dry-run]`                                                                    | Delete only the `\Quartu\<id>` entry created by `install`. It **never** touches imported/native tasks (e.g. `\Microsoft\...`) — sanitization strips path separators so the target cannot escape the `\Quartu\` namespace. |
@@ -108,7 +120,10 @@ reported**, so run it from a tree containing all the wrangler configs you want k
 ## Security notes
 
 - All `/api/v1` calls use `Authorization: Bearer <machine-token>`. Tokens authorize reporting
-  and definition sync for that machine only — commands are never pushed-and-executed remotely.
+  and definition sync for that machine, plus reading the (single-owner) registry and managing
+  HTTP jobs (`list`/`show`/`status`/`runs`/`machines`/`add-http`/`enable`/`disable`/`delete`) —
+  commands are never pushed-and-executed remotely, and the local-sync endpoint still cannot
+  mint server-executed jobs (HTTP creation is its own endpoint).
 - Local commands and run output never leave the machine: sync sends only a
   SHA-256 fingerprint of each command, and run reports carry only exit code +
   timing. What the server does learn is job metadata — names, schedules,

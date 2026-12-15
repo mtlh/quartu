@@ -1,0 +1,184 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QuartuClient, type RegistryJob } from '../src/client.js';
+import { isValidCron, isValidTimeZone } from '../src/cron.js';
+import { parseProjectConfig, removeProjectJob, upsertProjectJob } from '../src/config.js';
+
+function fakeFetch(capture: { url: string; init?: RequestInit }[], body: unknown) {
+	return vi.fn(async (url: string, init?: RequestInit) => {
+		capture.push({ url, init });
+		return {
+			ok: true,
+			status: 200,
+			text: async () => JSON.stringify(body)
+		} as Response;
+	});
+}
+
+const job = {
+	id: 'j1',
+	name: 'ping',
+	target: 'http',
+	machineId: null,
+	machineName: null,
+	source: 'manual',
+	nativeId: null,
+	cronExpr: '*/15 * * * *',
+	timezone: 'UTC',
+	command: '',
+	commandFingerprint: null,
+	url: 'https://example.com/healthz',
+	cwd: null,
+	nativeSchedule: null,
+	enabled: true,
+	tags: [],
+	lastRunAt: null,
+	nextRunAt: null,
+	lastStatus: null,
+	createdAt: '2026-01-01T00:00:00.000Z',
+	updatedAt: '2026-01-01T00:00:00.000Z'
+} satisfies RegistryJob;
+
+describe('registry client (web parity)', () => {
+	it('listJobs encodes targets/search/enabled', async () => {
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const client = new QuartuClient({
+			serverUrl: 'https://q.example.com/',
+			token: 'qt_x',
+			fetchFn: fakeFetch(calls, { jobs: [job] }) as unknown as typeof fetch
+		});
+		const res = await client.listJobs({ targets: ['cloud', 'http'], search: 'pi ng', enabled: true });
+		expect(res.jobs[0]?.name).toBe('ping');
+		expect(calls[0]?.url).toBe(
+			'https://q.example.com/api/v1/jobs?targets=cloud%2Chttp&q=pi+ng&enabled=true'
+		);
+		expect((calls[0]?.init?.headers as Record<string, string>).Authorization).toBe('Bearer qt_x');
+	});
+
+	it('createHttpJob / patchJob / deleteJob hit the registry endpoints', async () => {
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const client = new QuartuClient({
+			serverUrl: 'https://q.example.com',
+			token: 'qt_x',
+			fetchFn: fakeFetch(calls, { job, ok: true, deleted: 'j1' }) as unknown as typeof fetch
+		});
+		await client.createHttpJob({ name: 'ping', url: 'https://example.com/healthz', cronExpr: '*/15 * * * *' });
+		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/http/jobs');
+		expect(calls[0]?.init?.method).toBe('POST');
+		expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ name: 'ping' });
+
+		await client.patchJob('j1', { enabled: false });
+		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
+		expect(calls[1]?.init?.method).toBe('PATCH');
+		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ enabled: false });
+
+		await client.deleteJob('j1');
+		expect(calls[2]?.init?.method).toBe('DELETE');
+		// Bodiless DELETE still sends JSON content type (SvelteKit CSRF guard).
+		expect((calls[2]?.init?.headers as Record<string, string>)['Content-Type']).toBe(
+			'application/json'
+		);
+	});
+
+	it('listRuns / listMachines / getJob encode params', async () => {
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const client = new QuartuClient({
+			serverUrl: 'https://q.example.com',
+			token: 'qt_x',
+			fetchFn: fakeFetch(calls, { runs: [], machines: [], job, previews: [] }) as unknown as typeof fetch
+		});
+		await client.listRuns({ jobId: 'j1', limit: 5 });
+		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/runs?jobId=j1&limit=5');
+		await client.listMachines();
+		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/machines');
+		await client.getJob('j1');
+		expect(calls[2]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
+	});
+});
+
+describe('cron validator (CLI parity with server dialect)', () => {
+	it('accepts the web dialect', () => {
+		for (const expr of ['* * * * *', '*/15 * * * *', '0 3 * * *', '0 9 1,15 * 1-5', '30 4 29 2 *']) {
+			expect(isValidCron(expr), expr).toBe(true);
+		}
+	});
+
+	it('rejects out-of-range / malformed / named fields', () => {
+		for (const expr of [
+			'61 * * * *',
+			'* 24 * * *',
+			'* * 0 * *',
+			'* * * 13 *',
+			'* * * * 8',
+			'0 3 * *',
+			'0 3 * * * *',
+			'*/0 * * * *',
+			'5-1 * * * *',
+			'0 3 * JAN *',
+			''
+		]) {
+			expect(isValidCron(expr), expr).toBe(false);
+		}
+	});
+
+	it('validates IANA timezones', () => {
+		expect(isValidTimeZone('Europe/London')).toBe(true);
+		expect(isValidTimeZone('UTC')).toBe(true);
+		expect(isValidTimeZone('Mars/Olympus')).toBe(false);
+	});
+});
+
+describe('project job add/remove', () => {
+	let dir: string;
+	let file: string;
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), 'quartu-test-'));
+		file = join(dir, '.quartu.json');
+	});
+	afterEach(() => {
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it('add creates the file, then a second job appends', () => {
+		upsertProjectJob(file, { id: 'nightly', name: 'Nightly', cron: '0 3 * * *', cmd: 'backup.cmd' });
+		upsertProjectJob(file, {
+			id: 'hourly',
+			name: 'Hourly',
+			cron: '0 * * * *',
+			cmd: 'tick.cmd',
+			env: { MODE: 'prod' }
+		});
+		const cfg = parseProjectConfig(JSON.parse(readFileSync(file, 'utf8')) as unknown);
+		expect(cfg.jobs.map((j) => j.id)).toEqual(['nightly', 'hourly']);
+		expect(cfg.jobs[1]?.env).toEqual({ MODE: 'prod' });
+	});
+
+	it('add refuses duplicates unless replace', () => {
+		upsertProjectJob(file, { id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'a.cmd' });
+		expect(() =>
+			upsertProjectJob(file, { id: 'a', name: 'A2', cron: '0 4 * * *', cmd: 'b.cmd' })
+		).toThrow(/already exists/);
+		upsertProjectJob(file, { id: 'a', name: 'A2', cron: '0 4 * * *', cmd: 'b.cmd' }, { replace: true });
+		const cfg = parseProjectConfig(JSON.parse(readFileSync(file, 'utf8')) as unknown);
+		expect(cfg.jobs).toHaveLength(1);
+		expect(cfg.jobs[0]?.cmd).toBe('b.cmd');
+	});
+
+	it('remove deletes by id or name and returns null when absent', () => {
+		writeFileSync(
+			file,
+			JSON.stringify({
+				jobs: [
+					{ id: 'a', name: 'Alpha', cron: '0 3 * * *', cmd: 'a.cmd' },
+					{ id: 'b', name: 'Beta', cron: '0 4 * * *', cmd: 'b.cmd' }
+				]
+			})
+		);
+		expect(removeProjectJob(file, 'Alpha')?.id).toBe('a');
+		expect(removeProjectJob(file, 'missing')).toBeNull();
+		const cfg = parseProjectConfig(JSON.parse(readFileSync(file, 'utf8')) as unknown);
+		expect(cfg.jobs.map((j) => j.id)).toEqual(['b']);
+	});
+});

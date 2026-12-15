@@ -11,12 +11,14 @@ Two pieces, one system:
 | CLI     | [`cli/`](cli/README.md) — `@mtlh/quartu` on npm  | Setup-driven per machine: discover native crons, sync, run + report |
 
 Quartu is **registry-first**: the web app never executes commands on your machines.
-A machine token authorises sync/run-reporting for that machine only — never remote execution.
+A machine token authorises sync/run-reporting for that machine, registry reads, and HTTP-job
+management (single-owner instance) — never remote execution of local commands.
 See [docs/quartu-plan.md](docs/quartu-plan.md) for the full design, security rules and roadmap.
 
 ## Status
 
 - ✅ Phases 0–4: D1 schema + token auth + `/api/v1` sync API, dashboard (overview / local / cloud / runs / settings), CLI `init`/`doctor`/`scan`/`sync`/`list`/`run`/`install`/`uninstall`/`import-cloudflare`/`prune`, HTTP jobs executed by the `quartu-cron` Worker every minute, optional failure webhook (`QUARTU_ALERT_WEBHOOK_URL` secret)
+- ✅ CLI ↔ web parity: the CLI is a second access point to the same registry — server-backed `list`/`show`/`status`/`machines`/`runs`, `add` (local `.quartu.json` job, optional `--install`/`--sync`), `add-http` (web `/cloud` form twin via `POST /api/v1/http/jobs`), `enable`/`disable` (web toggle), `delete`; read/manage endpoints under `/api/v1/jobs|runs|machines` share one validation code path with the web (`validateHttpJob` in `src/lib/server/db.ts`)
 - ✅ Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (remote D1 created + migrated, owner secret set). Local discovery is **opt-in**: only `\Quartu\…` Task Scheduler tasks (created manually there or via `quartu install`) plus `.quartu.json` project jobs are synced — the registry starts empty.
 
 ## Web app
@@ -85,7 +87,8 @@ Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
 ## Security
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
-token can only sync/report for its own machine; local sync is metadata-only —
+token can only sync/report for its own machine (plus single-owner registry reads and HTTP-job
+management); local sync is metadata-only —
 job commands (only a SHA-256 fingerprint is uploaded) and run output never
 leave your machine, so the registry knows names/schedules/status but not what
 your jobs actually run; job commands are never pushed and executed remotely;

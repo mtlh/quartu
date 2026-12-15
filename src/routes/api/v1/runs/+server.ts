@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
-import { getDb, recordRun, verifyToken } from '#lib/server/db';
+import { getDb, listRuns, recordRun, verifyToken } from '#lib/server/db';
 import { cloudflareEnv } from '#lib/server/platform';
 
 interface Body {
@@ -12,6 +12,22 @@ interface Body {
 	finishedAt?: string;
 	trigger?: string;
 }
+
+/** Run history (web /runs + job-page history), newest first. ?jobId=&limit= */
+export const GET: RequestHandler = async ({ request, url }) => {
+	const token = bearerToken(request);
+	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	const db = getDb();
+	if (!db) return json({ error: 'database not configured' }, { status: 503 });
+	if (!(await verifyToken(db, token))) return json({ error: 'invalid token' }, { status: 401 });
+	const limitRaw = Number(url.searchParams.get('limit') ?? '');
+	return json({
+		runs: await listRuns(db, {
+			jobId: url.searchParams.get('jobId') ?? undefined,
+			limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined
+		})
+	});
+};
 
 export const POST: RequestHandler = async ({ request }) => {
 	const token = bearerToken(request);
