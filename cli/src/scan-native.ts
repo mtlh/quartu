@@ -1,5 +1,5 @@
 import type { ScannedJob } from './scan-shared.js';
-import { isPosixPlatform, scanPosixTasks, type PosixBackendOpts } from './posix.js';
+import type { PosixBackendOpts } from './posix.js';
 
 /**
  * Native-scheduler scan dispatch: Task Scheduler on Windows, the user
@@ -9,8 +9,12 @@ import { isPosixPlatform, scanPosixTasks, type PosixBackendOpts } from './posix.
  */
 export function nativeSchedulerLabel(platform: string = process.platform): string {
 	if (platform === 'win32') return 'Task Scheduler';
-	if (isPosixPlatform(platform)) return 'user crontab';
+	if (platform === 'linux' || platform === 'darwin') return 'user crontab';
 	return `unsupported platform (${platform})`;
+}
+
+function isPosix(platform: string): boolean {
+	return platform === 'linux' || platform === 'darwin';
 }
 
 export async function scanNativeTasks(
@@ -21,7 +25,9 @@ export async function scanNativeTasks(
 		const { scanWindowsTasks } = await import('./scan-windows.js');
 		return scanWindowsTasks();
 	}
-	if (isPosixPlatform(platform)) {
+	if (isPosix(platform)) {
+		// Lazy: keep the crontab backend graph out of this chunk's static graph.
+		const { scanPosixTasks } = await import('./posix.js');
 		return scanPosixTasks(opts);
 	}
 	throw new Error(
