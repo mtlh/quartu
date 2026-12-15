@@ -16,6 +16,13 @@ interface Body {
 	timeoutSeconds?: number;
 	timeout?: number;
 	expectBodyPrefix?: string | null;
+	method?: string;
+	httpMethod?: string;
+	/** Request body sent as-is (secret-bearing; write-only, redacted on reads). */
+	body?: string | null;
+	data?: string | null;
+	expectedStatus?: number | string | null;
+	expectStatus?: number | string | null;
 	ifNotExists?: boolean;
 }
 
@@ -43,7 +50,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		headers: body.headers,
 		timeoutMs: body.timeoutMs,
 		timeoutSeconds: body.timeoutSeconds ?? body.timeout,
-		expectBodyPrefix: body.expectBodyPrefix ?? undefined
+		expectBodyPrefix: body.expectBodyPrefix ?? undefined,
+		method: body.method ?? body.httpMethod,
+		body: body.body ?? body.data,
+		expectedStatus: body.expectedStatus ?? body.expectStatus
 	};
 	const v = validateHttpJob(input);
 	if ('error' in v) return json({ error: v.error }, { status: 400 });
@@ -54,6 +64,9 @@ export const POST: RequestHandler = async ({ request }) => {
 		headers: v.headers,
 		timeoutMs: v.timeoutMs,
 		expectBodyPrefix: v.expectBodyPrefix,
+		method: v.method,
+		body: v.body,
+		expectedStatus: v.expectedStatus,
 		enabled: body.enabled !== false,
 		ifNotExists: body.ifNotExists === true
 	});

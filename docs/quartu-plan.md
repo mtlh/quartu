@@ -1,6 +1,6 @@
 # Quartu — Design & Build Plan
 
-**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
+**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build.
 **Decisions locked:** registry-first execution · Windows-only local (v1) · Cloudflare-only cloud (v1) · private single-user access.
 
 > Implementation notes: SvelteKit 3 removed `event.platform` — bindings/secrets are read via
@@ -117,7 +117,7 @@ quartu sync [--dry-run] [--json]                 # push snapshot + pending run r
 quartu list [--local|--cloud|--http] [--offline] [--json]  # server registry (web views), offline fallback
 quartu status · machines · show <id> · runs [--job <id>]   # web overview / machines / job page / runs
 quartu add <id> --cron "<expr>" --cmd "<cmd>" [--install] [--sync]  # local job in .quartu.json
-quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>]  # web /cloud form twin (POST /api/v1/http/jobs)
+quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--method GET|POST|PUT|PATCH|DELETE|HEAD] [--body <text>] [--expect-status <code>]  # web /cloud form twin (POST /api/v1/http/jobs)
 quartu run <id>                                  # phase 3: execute locally, capture, report
 quartu install <id> | uninstall <id>             # phase 3: native entry → `quartu run <id>`
 quartu enable|disable <id> · delete <id> · prune
@@ -126,7 +126,8 @@ quartu enable|disable <id> · delete <id> · prune
 > **CLI ↔ web parity (implemented):** the CLI and the web are two access points to one
 > registry. Registry reads/management (`GET/PATCH/DELETE /api/v1/jobs[/:id]`, `GET /api/v1/runs`,
 > `GET /api/v1/machines`, `POST /api/v1/http/jobs`) use the machine token, and HTTP-job
-> validation is shared with the web form (`validateHttpJob` in `src/lib/server/db.ts`).
+> validation is shared with the web form (`validateHttpJob` in `src/lib/http-job.ts`,
+> re-exported from `src/lib/server/db.ts`).
 > The local-sync endpoint still force-maps everything it accepts to `target=local`.
 
 **Windows scan (v1 source):** `schtasks /query /fo CSV /v` → parse TaskName,
@@ -150,7 +151,14 @@ Machine identity + token live only in the user config, never in a repo file.
    shown as _"queued — machine offline"_ when unreachable. Never pretend otherwise.
 3. **Phase 4 cloud.** A Cron Trigger in this Worker (1-min granularity) fires
    due `http` jobs; Cloudflare-native crons are imported from wrangler config/API.
-   Workers cannot run arbitrary shell — cloud jobs are HTTP-only, by design.
+   Workers cannot run arbitrary shell or containers — there is no shell to spawn
+   and no local filesystem/process model to execute in — so cloud jobs are
+   HTTP-only, by design. Within that constraint a job fires with its configured
+   method (GET/POST/PUT/PATCH/DELETE/HEAD, default GET), optional text body
+   (sent as-is; `Content-Type` via headers) and optional exact expected status
+   (default: the legacy 2xx/3xx rule, plus optional body-prefix check). Bodies
+   are stored in D1 only because the Worker must send them, require
+   `https://`, and are redacted on every read path like header values.
 4. **Token = sensitive.** A leaked machine token must not equal RCE: tokens
    authorize _reporting and definition sync for that machine only_. Commands
    are never pushed-and-executed without a prior local install/approval.
@@ -177,8 +185,11 @@ package sharing only the HTTP API contract. Release flow mirrors Pulse
 ## 8. Risks & non-goals
 
 - **Non-goals v1:** public signup/multi-tenancy; Linux/macOS schedulers
-  (interface designed for them, code later); executing arbitrary shell in the
-  cloud; replacing OS schedulers (Quartu wraps them, doesn't fight them).
+  (interface designed for them, code later); executing arbitrary shell or
+  containers in the cloud — a permanent non-goal by platform design (Workers
+  have no shell/process execution; faking a "cloud shell" target would break
+  the registry-first security model), HTTP methods/bodies/statuses are the
+  executable cloud surface; replacing OS schedulers (Quartu wraps them, doesn't fight them).
 - **Risks:** Task Scheduler trigger variety (mitigated by verbatim preservation);
   Cloudflare Cron 1-minute granularity + Worker limits (HTTP jobs only);
   output truncation hiding failures (exit code is the source of truth);

@@ -1,3 +1,7 @@
+import type { HttpMethod } from './http-job';
+
+export type { HttpMethod };
+
 export type JobTarget = 'local' | 'cloud' | 'http';
 export type JobStatus = 'ok' | 'failed' | 'running' | 'unknown' | null;
 
@@ -24,6 +28,18 @@ export interface Job {
 	timeoutMs: number;
 	/** HTTP jobs only: run counts as success only if the trimmed body starts with this. */
 	expectBodyPrefix: string | null;
+	/** HTTP jobs only: request method (default GET; meaningless for local/cloud jobs). */
+	method: HttpMethod;
+	/**
+	 * HTTP-job request body. On every read path (web UI, API, CLI) it is
+	 * REDACTED to '•••' when set — only the cron Worker reads the raw value
+	 * from D1. Use `bodySet` for the "set" indicator.
+	 */
+	body: string | null;
+	/** Whether an HTTP job carries a request body (the body itself is never shown on reads). */
+	bodySet: boolean;
+	/** HTTP jobs only: exact expected response status, or null for the legacy 2xx/3xx rule. */
+	expectedStatus: number | null;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;
