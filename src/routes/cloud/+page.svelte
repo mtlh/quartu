@@ -28,9 +28,26 @@
 	</p>
 {/if}
 
-<section class="card" aria-labelledby="new-http-job">
-	<h2 id="new-http-job">New HTTP job</h2>
-	<form method="POST" action="?/createHttpJob" use:enhance>
+<!-- Create form is behind a native <details> toggle: the page opens
+	     straight on the cron list, and a failed submit re-opens it. The
+	     form itself is enhanced (no full-page reload) when JS is available. -->
+<details class="create-details" open={!!form?.error}>
+	<summary class="create-toggle" aria-label="Toggle new HTTP job form">
+		<h2>Cloud jobs</h2>
+		<span class="btn create-toggle-btn" aria-hidden="true">
+			<span class="when-closed">+ New HTTP job</span>
+			<span class="when-open">− Hide form</span>
+		</span>
+	</summary>
+
+	<form
+		class="card create-panel"
+		method="POST"
+		action="?/createHttpJob"
+		aria-labelledby="new-http-job"
+		use:enhance
+	>
+		<h2 id="new-http-job">New HTTP job</h2>
 		<div class="form-group">
 			<h3 class="form-group-title">Destination</h3>
 			<div class="job-form-grid">
@@ -174,7 +191,7 @@
 			<button class="btn" type="submit">Create HTTP job</button>
 		</div>
 	</form>
-</section>
+</details>
 
 <section class="card card--table" aria-label="Cloud jobs">
 	<JobTable jobs={data.jobs} caption="Cloud jobs" />

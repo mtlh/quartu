@@ -580,6 +580,52 @@ textarea.text::placeholder {
 	opacity: 1;
 }
 
+/* ---- Collapsible create form: page opens on the list, form stays behind the toggle ---- */
+.create-details {
+	margin-bottom: 1.25rem;
+}
+
+.create-toggle {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 1rem;
+	min-height: 2.75rem;
+	cursor: pointer;
+	list-style: none;
+}
+
+.create-toggle::-webkit-details-marker {
+	display: none;
+}
+
+.create-toggle h2 {
+	margin: 0;
+	font-size: 1rem;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.create-toggle-btn {
+	flex: none;
+	/* The summary is the control; this span only paints the button. */
+	pointer-events: none;
+}
+
+.create-toggle:hover .create-toggle-btn {
+	background: var(--btn-bg-hover);
+}
+
+.create-details:not([open]) .when-open,
+.create-details[open] .when-closed {
+	display: none;
+}
+
+.create-panel {
+	margin: 1.25rem 0 0;
+}
+
 /* ---- Grouped forms (e.g. New HTTP job) ---- */
 .form-group + .form-group {
 	margin-top: 1.5rem;
