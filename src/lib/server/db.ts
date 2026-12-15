@@ -94,11 +94,8 @@ export async function loadDashboard(
 					.all<JobRow>()
 			: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
 		const jobs = (jobsRes.results ?? []).map(rowToJob);
-		if (jobs.length === 0 && !jobId) {
-			// Bound but never synced/migrated data yet — show the demo shape, labelled.
-			// (jobId lookups of real ids must 404, not fall back.)
-			return { ...demoData(target), mode: 'demo' };
-		}
+		// Empty live DB is a valid state (fresh install / wiped): show it empty.
+		// Demo data is only for "no DB bound" or (logged) DB errors above.
 		const runsRes = await db
 			.prepare(
 				`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
@@ -369,7 +366,9 @@ export async function syncJobs(
 		jobIds[job.nativeId] = id;
 	}
 	// Full-snapshot semantics per machine+source: drop imported jobs no longer reported.
-	const sources = [...new Set(jobs.map((j) => j.source ?? 'imported'))];
+	// Always include 'imported': an empty payload (no opt-in tasks left) must
+	// still prune that machine's previously synced jobs.
+	const sources = [...new Set(['imported', ...jobs.map((j) => j.source ?? 'imported')])];
 	for (const source of sources) {
 		const ids = jobs.filter((j) => (j.source ?? 'imported') === source).map((j) => j.nativeId);
 		const res = await db

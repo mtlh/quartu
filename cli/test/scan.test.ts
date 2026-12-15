@@ -57,7 +57,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Backup Nightly',
+					TaskName: '\\Quartu\\Backup Nightly',
 					'Next Run Time': '19/12/2026 03:00:00',
 					Status: 'Ready',
 					'Scheduled Task State': 'Enabled',
@@ -83,7 +83,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Disabled One',
+					TaskName: '\\Quartu\\Disabled One',
 					Status: 'Disabled',
 					'Scheduled Task State': 'Disabled',
 					'Task To Run': 'x.exe',
@@ -100,7 +100,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 	it('skips repeated schtasks header rows and merges duplicate task rows', () => {
 		const one = csvWith([
 			{
-				TaskName: '\\Real Task',
+				TaskName: '\\Quartu\\Real Task',
 				Status: 'Ready',
 				'Task To Run': 'x.exe',
 				'Schedule Type': 'Daily ',
@@ -112,7 +112,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const withRepeatedHeader = `${lines[0]}\r\n${lines[1]}\r\n${lines[0]}\r\n${lines[1]}\r\n`;
 		const jobs = parseSchtasksCsv(withRepeatedHeader);
 		expect(jobs).toHaveLength(1);
-		expect(jobs[0]?.nativeId).toBe('\\Real Task');
+		expect(jobs[0]?.nativeId).toBe('\\Quartu\\Real Task');
 		expect(jobs[0]?.cronExpr).toBe('0 4 * * *');
 	});
 
@@ -120,7 +120,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Multi Trigger',
+					TaskName: '\\Quartu\\Multi Trigger',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
@@ -129,7 +129,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Next Run Time': '17/12/2026 04:00:00'
 				},
 				{
-					TaskName: '\\Multi Trigger',
+					TaskName: '\\Quartu\\Multi Trigger',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Weekly ',
@@ -152,7 +152,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\On Logon Task',
+					TaskName: '\\Quartu\\On Logon Task',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
 					Schedule: 'At logon time',
@@ -165,7 +165,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		expect(jobs[0]?.nativeSchedule).toContain('At logon time');
 	});
 
-	it('filters out Quartu wrapper tasks (self-import guard)', () => {
+	it('imports only opt-in Quartu-prefixed tasks', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
@@ -191,10 +191,18 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Schedule Type': 'Daily ',
 					'Start Time': '05:00:00',
 					Days: 'Every 1 day(s)'
+				},
+				{
+					TaskName: '\\Microsoft\\Windows\\Foo',
+					Status: 'Ready',
+					'Task To Run': 'x.exe',
+					'Schedule Type': 'Daily ',
+					'Start Time': '06:00:00',
+					Days: 'Every 1 day(s)'
 				}
 			])
 		);
-		expect(jobs.map((j) => j.nativeId)).toEqual(['\\Real Task']);
+		expect(jobs.map((j) => j.nativeId)).toEqual(['\\Quartu\\hello', '\\quartu\\lower']);
 		expect(isQuartuWrapperTaskId('\\Quartu\\hello')).toBe(true);
 		expect(isQuartuWrapperTaskId(' \\QUARTU\\x')).toBe(true);
 		expect(isQuartuWrapperTaskId('\\QuartuX\\sneaky')).toBe(false);
@@ -205,7 +213,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Sched Task',
+					TaskName: '\\Quartu\\Sched Task',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
 					Schedule: 'At logon time',
@@ -216,7 +224,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		);
 		const syncJob = toSyncJob(jobs[0] as (typeof jobs)[0]);
 		expect(syncJob.nativeSchedule).toContain('At logon time');
-		expect(syncJob.nativeId).toBe('\\Sched Task');
+		expect(syncJob.nativeId).toBe('\\Quartu\\Sched Task');
 		expect(syncJob.source).toBe('imported');
 		expect(syncJob.target).toBe('local');
 	});
@@ -225,7 +233,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Weekly Report',
+					TaskName: '\\Quartu\\Weekly Report',
 					Status: 'Ready',
 					'Task To Run': 'report.exe',
 					'Schedule Type': 'Weekly ',

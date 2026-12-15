@@ -263,9 +263,28 @@ async function main(): Promise<void> {
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
 			const config = loadMachineConfig(opts.config);
-			info(opts, 'Scanning Task Scheduler…');
-			const { scanWindowsTasks, toSyncJob } = await import('./scan-windows.js');
-			const scanned = await scanWindowsTasks();
+			info(opts, 'Scanning Task Scheduler (opt-in \\Quartu\\ tasks only)…');
+			const { scanWindowsTasks, toSyncJob, localTimeZone } = await import('./scan-windows.js');
+			const scannedTasks = await scanWindowsTasks();
+			// Project jobs (.quartu.json) are opt-in definitions too: sync them
+			// unless an installed \Quartu\ wrapper task already covers them.
+			const project = loadProjectConfig(opts.config);
+			const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
+			const projectJobs = (project?.config.jobs ?? [])
+				.filter((j) => !covered.has(j.id) && !covered.has(j.name))
+				.map((j) => ({
+					nativeId: j.id,
+					name: j.name,
+					cronExpr: j.cron,
+					timezone: localTimeZone(),
+					command: j.cmd,
+					enabled: true,
+					source: 'imported' as const,
+					target: 'local' as const,
+					nextRunAt: null,
+					lastStatus: null
+				}));
+			const scanned = [...scannedTasks.map(toSyncJob), ...projectJobs];
 			const statePath = defaultStatePath();
 			const prev = loadState(statePath);
 			const diff = diffJobs(prev, scanned as StateJobSnapshot[]);
@@ -294,7 +313,7 @@ async function main(): Promise<void> {
 			info(opts, 'Sending heartbeat…');
 			const hb = await client.heartbeat(machine);
 			info(opts, `Syncing ${scanned.length} job(s)…`);
-			const res = await client.sync({ machine, jobs: scanned.map(toSyncJob) });
+			const res = await client.sync({ machine, jobs: scanned });
 
 			const newState = snapshotState(scanned as StateJobSnapshot[], {
 				machineId: res.machineId || hb.machineId,

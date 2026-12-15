@@ -118,18 +118,26 @@ export function resolveRunJob(
 ): ResolvedRunJob | null {
 	const projectJobs = opts.projectJobs ?? [];
 	const byProject = projectJobs.find((j) => j.id === id || j.name === id);
+	const state = opts.state;
+	const stateJobs: StateJobSnapshot[] = state ? Object.values(state.jobs) : [];
+	// The registry identity for an installed job is its \Quartu\<id> wrapper
+	// task (from sync), while execution comes from the project definition.
+	const stateForProject = byProject
+		? stateJobs.find(
+				(j) => j.nativeId === byProject.id || j.name === byProject.id || j.name === byProject.name
+			)
+		: undefined;
 	if (byProject) {
 		return {
-			id: byProject.id,
+			id: stateForProject?.nativeId ?? byProject.id,
 			name: byProject.name,
 			command: byProject.cmd,
 			cwd: byProject.cwd,
 			env: byProject.env
 		};
 	}
-	const state = opts.state;
 	if (state) {
-		const jobs: StateJobSnapshot[] = Object.values(state.jobs);
+		const jobs = stateJobs;
 		const byNative = jobs.find((j) => j.nativeId === id || j.name === id);
 		if (byNative) return { id: byNative.nativeId, name: byNative.name, command: byNative.command };
 		// Match by server job id if known locally.

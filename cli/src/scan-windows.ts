@@ -218,10 +218,18 @@ function lastStatusFrom(lastResult: string, status: string): string | null {
 	return 'failed';
 }
 
-/** True for Task Scheduler tasks under Quartu's own \Quartu\ namespace. */
-export function isQuartuWrapperTaskId(nativeId: string): boolean {
+/**
+ * Opt-in marker: only tasks under the \Quartu\ folder are imported.
+ * Create/annotate a task there (manually in Task Scheduler or via
+ * `quartu install`) to make it a Quartu job — everything else on the
+ * machine is ignored by default.
+ */
+export function isQuartuTaskId(nativeId: string): boolean {
 	return /^\\quartu\\/i.test(nativeId.trim());
 }
+
+/** @deprecated alias kept for compatibility */
+export const isQuartuWrapperTaskId = isQuartuTaskId;
 
 export function parseSchtasksCsv(csv: string): ScannedJob[] {
 	const rows = parseCsv(csv);
@@ -239,10 +247,9 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 		if (!nativeId) continue;
 		// schtasks repeats the header row before each folder group in /v output.
 		if (/^taskname$/i.test(nativeId.trim())) continue;
-		// Never import Quartu's own \Quartu\<id> wrapper tasks (created by
-		// `quartu install`): they invoke `quartu run`, so syncing them would
-		// create recursive/duplicate registry entries for the same job.
-		if (isQuartuWrapperTaskId(nativeId)) continue;
+		// Opt-in only: import tasks under \Quartu\ (manually created there or
+		// installed by `quartu install`). All other tasks are ignored.
+		if (!isQuartuTaskId(nativeId)) continue;
 		const status = get(row, 'Status');
 		const scheduledState = get(row, 'Scheduled Task State');
 		const enabled = !/disabled/i.test(status) && !/disabled/i.test(scheduledState);
