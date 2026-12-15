@@ -2,36 +2,14 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { Command } from 'commander';
 import pc from 'picocolors';
-import {
-	commandFingerprint,
-	QuartuApiError,
-	QuartuClient,
-	heartbeatPayload
-} from './client.js';
-import {
-	CLI_VERSION,
-	ConfigError,
-	defaultProjectConfigPath,
-	defaultUserConfigPath,
-	loadMachineConfig,
-	loadProjectConfig,
-	parseMachineConfig,
-	removeProjectJob,
-	tryLoadMachineConfig,
-	upsertProjectJob,
-	writeMachineConfig,
-	type ProjectJob
-} from './config.js';
-import type { RegistryJob } from './client.js';
-import { isValidCron, isValidTimeZone } from './cron.js';
-import {
-	defaultStatePath,
-	diffJobs,
-	loadState,
-	saveState,
-	snapshotState,
-	type StateJobSnapshot
-} from './state.js';
+// Only the version is imported statically: config (Zod), client, state and
+// cron validation load lazily inside each action, so `--version`/`--help`
+// never pay for them (see scripts/cli-bench.mjs). Error helpers below
+// duck-type on `name` (ConfigError/QuartuApiError) instead of instanceof.
+import { CLI_VERSION } from './version.js';
+import type { QuartuClient, RegistryJob } from './client.js';
+import type { ProjectJob } from './config.js';
+import type { StateDiff, StateJobSnapshot } from './state.js';
 
 interface GlobalOpts {
 	config?: string;
@@ -64,19 +42,21 @@ function printJson(value: unknown): void {
 }
 
 function exitCodeForError(e: unknown): number {
-	if (e instanceof ConfigError) return 2;
-	if (e instanceof QuartuApiError) return 1;
+	const name = e instanceof Error ? e.name : '';
+	if (name === 'ConfigError') return 2;
+	if (name === 'QuartuApiError') return 1;
 	// schtasks failures (incl. uninstall of a task that is not found) are
 	// tool/check failures -> 1; usage/config problems above stay 2.
-	if (e instanceof Error && e.name === 'SchtasksError') return 1;
-	const name = e instanceof Error ? e.name : '';
+	if (name === 'SchtasksError') return 1;
 	if (name === 'StateError') return 2;
 	return 2;
 }
 
 function errorMessage(e: unknown): string {
-	if (e instanceof QuartuApiError)
-		return `Server error (HTTP ${e.status || 'network'}): ${e.message}`;
+	if (e instanceof Error && e.name === 'QuartuApiError') {
+		const status = (e as { status?: unknown }).status;
+		return `Server error (HTTP ${typeof status === 'number' && status ? status : 'network'}): ${e.message}`;
+	}
 	return e instanceof Error ? e.message : String(e);
 }
 
@@ -116,7 +96,7 @@ async function promptMissing(
 
 interface SyncSummary {
 	dryRun: boolean;
-	diff: ReturnType<typeof diffJobs>;
+	diff: StateDiff;
 	scanned: number;
 	machineId?: string;
 	accepted?: number;
@@ -124,6 +104,10 @@ interface SyncSummary {
 }
 
 async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSummary> {
+	const { loadMachineConfig, loadProjectConfig } = await import('./config.js');
+	const { commandFingerprint, QuartuClient, heartbeatPayload } = await import('./client.js');
+	const { defaultStatePath, diffJobs, loadState, saveState, snapshotState } =
+		await import('./state.js');
 	const config = loadMachineConfig(opts.config);
 	info(opts, 'Scanning Task Scheduler (opt-in \\Quartu\\ tasks only)…');
 	const { scanWindowsTasks, toSyncJob, localTimeZone } = await import('./scan-windows.js');
@@ -197,6 +181,8 @@ async function performInstall(
 	opts: GlobalOpts,
 	input: { id: string; cron?: string; name?: string; dryRun: boolean }
 ): Promise<InstallSummary> {
+	const { ConfigError, loadProjectConfig } = await import('./config.js');
+	const { defaultStatePath, loadState } = await import('./state.js');
 	const { dryRun } = input;
 	if (!dryRun && process.platform !== 'win32') {
 		throw new ConfigError('install is only supported on Windows (schtasks).');
@@ -259,7 +245,9 @@ async function performInstall(
 
 /* ---------- server-registry helpers (web parity) ---------- */
 
-function registryClient(opts: GlobalOpts): QuartuClient {
+async function registryClient(opts: GlobalOpts): Promise<QuartuClient> {
+	const { loadMachineConfig } = await import('./config.js');
+	const { QuartuClient } = await import('./client.js');
 	const config = loadMachineConfig(opts.config);
 	return new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
 }
@@ -321,6 +309,8 @@ async function main(): Promise<void> {
 	addCommon(initCmd);
 	initCmd.action(async (options: Record<string, string | boolean | undefined>, cmd: Command) => {
 		const opts = mergedOpts(cmd);
+		const { ConfigError, defaultUserConfigPath, parseMachineConfig, writeMachineConfig } =
+			await import('./config.js');
 		try {
 			if (options.from !== undefined && options.from !== 'task-scheduler') {
 				throw new ConfigError(
@@ -506,6 +496,8 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
+			const { ConfigError, loadMachineConfig } = await import('./config.js');
+			const { QuartuClient } = await import('./client.js');
 			// Real runs need a machine config (exit 2 if missing, like sync); dry-runs don't.
 			const config = dryRun ? null : loadMachineConfig(opts.config);
 			const roots = paths.length > 0 ? paths : [process.cwd()];
@@ -556,6 +548,10 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const local = cmd.opts() as { local?: boolean; cloud?: boolean; http?: boolean; offline?: boolean };
 		try {
+			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
+				await import('./config.js');
+			const { defaultStatePath, loadState } = await import('./state.js');
+			const { QuartuClient } = await import('./client.js');
 			const chosen = [local.local, local.cloud, local.http].filter(Boolean).length;
 			if (chosen > 1) {
 				throw new ConfigError('Pass only one of --local, --cloud, --http.');
@@ -655,6 +651,9 @@ async function main(): Promise<void> {
 	addCommon(runCmd);
 	runCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
+		const { ConfigError, loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
+		const { defaultStatePath, loadState } = await import('./state.js');
+		const { QuartuClient } = await import('./client.js');
 		const local = cmd.opts() as { timeout?: string; trigger?: string };
 		let timeoutMs = 600_000;
 		if (local.timeout !== undefined) {
@@ -784,6 +783,7 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
+			const { ConfigError } = await import('./config.js');
 			const {
 				buildDeleteArgs,
 				deleteScheduledTask,
@@ -836,6 +836,7 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
 		try {
+			const { defaultStatePath, loadState, saveState } = await import('./state.js');
 			const statePath = defaultStatePath();
 			const state = loadState(statePath);
 			if (!state || Object.keys(state.jobs).length === 0) {
@@ -882,6 +883,9 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const offline = (cmd.opts() as { offline?: boolean }).offline === true;
 		try {
+			const { loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
+			const { defaultStatePath, loadState } = await import('./state.js');
+			const { QuartuClient } = await import('./client.js');
 			const config = offline ? null : tryLoadMachineConfig(opts.config);
 			if (!config) {
 				if (!offline) warn(opts, 'Warning: no machine config — local summary only.');
@@ -943,7 +947,7 @@ async function main(): Promise<void> {
 	machinesCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		try {
-			const client = registryClient(opts);
+			const client = await registryClient(opts);
 			const { machines } = await client.listMachines();
 			if (opts.json) {
 				printJson({ count: machines.length, machines });
@@ -969,6 +973,10 @@ async function main(): Promise<void> {
 	showCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		try {
+			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
+				await import('./config.js');
+			const { defaultStatePath, loadState } = await import('./state.js');
+			const { QuartuClient } = await import('./client.js');
 			const config = tryLoadMachineConfig(opts.config);
 			if (config) {
 				const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
@@ -1032,12 +1040,13 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const local = cmd.opts() as { job?: string; limit?: string };
 		try {
+			const { ConfigError } = await import('./config.js');
 			let limit = 50;
 			if (local.limit !== undefined) {
 				limit = Number(local.limit);
 				if (!Number.isInteger(limit) || limit < 1) throw new ConfigError(`Invalid --limit value: ${local.limit}`);
 			}
-			const client = registryClient(opts);
+			const client = await registryClient(opts);
 			let jobId: string | undefined;
 			if (local.job) {
 				const resolved = await resolveServerJob(client, local.job);
@@ -1089,6 +1098,9 @@ async function main(): Promise<void> {
 			out?: string;
 		};
 		try {
+			const { ConfigError, defaultProjectConfigPath, upsertProjectJob } =
+				await import('./config.js');
+			const { isValidCron } = await import('./cron.js');
 			if (!isValidCron(local.cron)) {
 				throw new ConfigError(`Invalid cron expression: ${local.cron} (5 numeric fields: minute hour dom month dow)`);
 			}
@@ -1149,6 +1161,8 @@ async function main(): Promise<void> {
 		const opts = mergedOpts(cmd);
 		const local = cmd.opts() as { url: string; cron: string; timezone?: string; disabled?: boolean };
 		try {
+			const { ConfigError } = await import('./config.js');
+			const { isValidCron, isValidTimeZone } = await import('./cron.js');
 			if (!isValidCron(local.cron)) throw new ConfigError(`Invalid cron expression: ${local.cron}`);
 			const timezone = local.timezone ?? 'UTC';
 			if (!isValidTimeZone(timezone)) throw new ConfigError(`Unknown timezone: ${timezone}`);
@@ -1159,7 +1173,7 @@ async function main(): Promise<void> {
 			} catch {
 				throw new ConfigError('Enter a valid http(s) URL.');
 			}
-			const client = registryClient(opts);
+			const client = await registryClient(opts);
 			const { job } = await client.createHttpJob({
 				name,
 				url: url.toString(),
@@ -1180,7 +1194,8 @@ async function main(): Promise<void> {
 
 	// ---------- enable / disable (web toggle) ----------
 	async function setEnabled(opts: GlobalOpts, ref: string, enabled: boolean): Promise<void> {
-		const client = registryClient(opts);
+		const { ConfigError } = await import('./config.js');
+		const client = await registryClient(opts);
 		const resolved = await resolveServerJob(client, ref);
 		if (!resolved) throw new ConfigError(`Job not found in registry: ${ref}`);
 		const { job } = await client.patchJob(resolved.id, { enabled });
@@ -1239,6 +1254,9 @@ async function main(): Promise<void> {
 		const local = cmd.opts() as { uninstall?: boolean; force?: boolean; dryRun?: boolean };
 		const dryRun = local.dryRun === true;
 		try {
+			const { ConfigError, loadProjectConfig, removeProjectJob, tryLoadMachineConfig } =
+				await import('./config.js');
+			const { QuartuClient } = await import('./client.js');
 			const project = loadProjectConfig(opts.config);
 			const projectJob = (project?.config.jobs ?? []).find((j) => j.id === id || j.name === id);
 			const config = tryLoadMachineConfig(opts.config);

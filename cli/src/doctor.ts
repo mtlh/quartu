@@ -80,36 +80,42 @@ export async function runDoctor(opts: { configPath?: string } = {}): Promise<Doc
 		});
 	}
 
-	if (process.platform === 'win32') {
+	// schtasks probe and server probe are independent — run them concurrently
+	// and push results in the original display order.
+	const schtasksCheck = async (): Promise<DoctorCheck> => {
+		if (process.platform !== 'win32') {
+			return { name: 'schtasks', status: 'warn', detail: 'not on Windows — scan unavailable' };
+		}
 		try {
 			await execFileAsync('schtasks', ['/query', '/fo', 'CSV'], {
 				encoding: 'utf8',
 				timeout: 15_000,
 				maxBuffer: 4 * 1024 * 1024
 			});
-			checks.push({ name: 'schtasks', status: 'pass', detail: 'reachable' });
+			return { name: 'schtasks', status: 'pass', detail: 'reachable' };
 		} catch (e) {
-			checks.push({
+			return {
 				name: 'schtasks',
 				status: 'fail',
 				detail: e instanceof Error ? e.message : String(e)
-			});
+			};
 		}
-	} else {
-		checks.push({ name: 'schtasks', status: 'warn', detail: 'not on Windows — scan unavailable' });
-	}
+	};
 
-	if (config) {
+	const serverCheck = async (): Promise<DoctorCheck> => {
+		if (!config) {
+			return { name: 'Server /api/v1/me', status: 'fail', detail: 'skipped — no valid config' };
+		}
 		const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
 		try {
 			const me = await client.me();
-			checks.push({
+			return {
 				name: 'Server /api/v1/me',
 				status: 'pass',
 				detail: me.machine
 					? `token for machine "${me.machine.name}"`
 					: 'reachable (no machine bound yet)'
-			});
+			};
 		} catch (e) {
 			const msg =
 				e instanceof QuartuApiError
@@ -117,11 +123,12 @@ export async function runDoctor(opts: { configPath?: string } = {}): Promise<Doc
 					: e instanceof Error
 						? e.message
 						: String(e);
-			checks.push({ name: 'Server /api/v1/me', status: 'fail', detail: msg });
+			return { name: 'Server /api/v1/me', status: 'fail', detail: msg };
 		}
-	} else {
-		checks.push({ name: 'Server /api/v1/me', status: 'fail', detail: 'skipped — no valid config' });
-	}
+	};
+
+	const [schtasksResult, serverResult] = await Promise.all([schtasksCheck(), serverCheck()]);
+	checks.push(schtasksResult, serverResult);
 
 	const statePath = join(defaultUserConfigDir(), 'state.json');
 	const state = tryLoadState(statePath);

@@ -88,24 +88,34 @@ export async function loadDashboard(
 	try {
 		const targetValues =
 			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : null;
-		const jobsRes = targetValues
-			? await db
+		// Jobs/runs/machines are independent reads — run them concurrently
+		// instead of three serial round trips per page load.
+		const jobsPromise = targetValues
+			? db
 					.prepare(
 						`${JOB_SELECT} WHERE j.target IN (${targetValues.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
 					)
 					.bind(...targetValues)
 					.all<JobRow>()
-			: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
-		const jobs = (jobsRes.results ?? []).map(rowToJob);
-		// Empty live DB is a valid state (fresh install / wiped): show it empty.
-		// Demo data is only for "no DB bound" or (logged) DB errors above.
-		const runsRes = await db
+			: db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
+		const runsPromise = db
 			.prepare(
 				`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
 				 ${jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT 50`
 			)
 			.bind(...(jobId ? [jobId] : []))
 			.all<Record<string, unknown>>();
+		const machinesPromise = db
+			.prepare('SELECT * FROM machines ORDER BY name')
+			.all<Record<string, unknown>>();
+		const [jobsRes, runsRes, machRes] = await Promise.all([
+			jobsPromise,
+			runsPromise,
+			machinesPromise
+		]);
+		const jobs = (jobsRes.results ?? []).map(rowToJob);
+		// Empty live DB is a valid state (fresh install / wiped): show it empty.
+		// Demo data is only for "no DB bound" or (logged) DB errors above.
 		const runs: Run[] = (runsRes.results ?? []).map((r) => ({
 			id: String(r['id']),
 			jobId: String(r['job_id']),
@@ -117,9 +127,6 @@ export async function loadDashboard(
 			stdout: String(r['stdout_truncated'] ?? ''),
 			stderr: String(r['stderr_truncated'] ?? '')
 		}));
-		const machRes = await db
-			.prepare('SELECT * FROM machines ORDER BY name')
-			.all<Record<string, unknown>>();
 		const machines: Machine[] = (machRes.results ?? []).map((m) => {
 			const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
 			return {
@@ -569,87 +576,105 @@ export async function syncJobs(
 ): Promise<Record<string, string>> {
 	const now = new Date().toISOString();
 	const jobIds: Record<string, string> = {};
-	for (const job of jobs) {
-		const existing = await db
-			.prepare('SELECT id FROM jobs WHERE source = ? AND machine_id = ? AND native_id = ?')
-			.bind(job.source ?? 'imported', machineId, job.nativeId)
-			.first<{ id: string }>();
-		const id = existing?.id ?? crypto.randomUUID();
+	// Duplicate (source, nativeId) entries in one payload previously collapsed
+	// via insert-then-update; dedupe last-wins keeps the same final state.
+	const deduped = new Map<string, SyncJobInput>();
+	for (const job of jobs) deduped.set(`${job.source ?? 'imported'}\0${job.nativeId}`, job);
+	const uniqueJobs = [...deduped.values()];
+	// Full-snapshot semantics per machine+source: drop imported jobs no longer reported.
+	// Always include 'imported': an empty payload (no opt-in tasks left) must
+	// still prune that machine's previously synced jobs.
+	const sources = [...new Set(['imported', ...uniqueJobs.map((j) => j.source ?? 'imported')])];
+	// One pre-select for every affected (source, machine) row, reused both for
+	// existence checks and for pruning — instead of 2+ round trips per job.
+	const existingRes = await db
+		.prepare(
+			`SELECT id, source, native_id FROM jobs WHERE machine_id = ? AND source IN (${sources
+				.map(() => '?')
+				.join(',')}) AND native_id IS NOT NULL`
+		)
+		.bind(machineId, ...sources)
+		.all<{ id: string; source: string; native_id: string }>();
+	const existingByKey = new Map<string, string>();
+	for (const row of existingRes.results ?? []) {
+		existingByKey.set(`${row.source}\0${row.native_id}`, row.id);
+	}
+	const statements: D1PreparedStatement[] = [];
+	for (const job of uniqueJobs) {
+		const source = job.source ?? 'imported';
+		const existingId = existingByKey.get(`${source}\0${job.nativeId}`);
+		const id = existingId ?? crypto.randomUUID();
 		const target = job.target === 'cloud' || job.target === 'http' ? job.target : 'local';
 		// Metadata-only: plaintext command + cwd are never persisted for local
 		// jobs (command column stays '', cwd NULL) — only the fingerprint.
 		const fingerprint = resolveCommandFingerprint(job);
-		if (existing) {
-			await db
-				.prepare(
-					`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command='', command_fingerprint=?, url=?, cwd=NULL,
-					 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, updated_at=? WHERE id=?`
-				)
-				.bind(
-					job.name,
-					target,
-					job.cronExpr,
-					job.timezone ?? 'UTC',
-					fingerprint,
-					job.url ?? null,
-					job.nativeSchedule ?? null,
-					job.enabled ? 1 : 0,
-					JSON.stringify(job.tags ?? []),
-					job.nextRunAt ?? null,
-					job.lastStatus ?? null,
-					now,
-					id
-				)
-				.run();
+		if (existingId) {
+			statements.push(
+				db
+					.prepare(
+						`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command='', command_fingerprint=?, url=?, cwd=NULL,
+						 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, updated_at=? WHERE id=?`
+					)
+					.bind(
+						job.name,
+						target,
+						job.cronExpr,
+						job.timezone ?? 'UTC',
+						fingerprint,
+						job.url ?? null,
+						job.nativeSchedule ?? null,
+						job.enabled ? 1 : 0,
+						JSON.stringify(job.tags ?? []),
+						job.nextRunAt ?? null,
+						job.lastStatus ?? null,
+						now,
+						id
+					)
+			);
 		} else {
-			await db
-				.prepare(
-					`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-					 command, command_fingerprint, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
-				)
-				.bind(
-					id,
-					job.name,
-					target,
-					machineId,
-					job.source ?? 'imported',
-					job.nativeId,
-					job.cronExpr,
-					job.timezone ?? 'UTC',
-					fingerprint,
-					job.url ?? null,
-					job.nativeSchedule ?? null,
-					job.enabled ? 1 : 0,
-					JSON.stringify(job.tags ?? []),
-					job.nextRunAt ?? null,
-					job.lastStatus ?? null,
-					now,
-					now
-				)
-				.run();
+			statements.push(
+				db
+					.prepare(
+						`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
+						 command, command_fingerprint, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+						 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
+					)
+					.bind(
+						id,
+						job.name,
+						target,
+						machineId,
+						source,
+						job.nativeId,
+						job.cronExpr,
+						job.timezone ?? 'UTC',
+						fingerprint,
+						job.url ?? null,
+						job.nativeSchedule ?? null,
+						job.enabled ? 1 : 0,
+						JSON.stringify(job.tags ?? []),
+						job.nextRunAt ?? null,
+						job.lastStatus ?? null,
+						now,
+						now
+					)
+			);
 		}
 		jobIds[job.nativeId] = id;
 	}
-	// Full-snapshot semantics per machine+source: drop imported jobs no longer reported.
-	// Always include 'imported': an empty payload (no opt-in tasks left) must
-	// still prune that machine's previously synced jobs.
-	const sources = [...new Set(['imported', ...jobs.map((j) => j.source ?? 'imported')])];
-	for (const source of sources) {
-		const ids = jobs.filter((j) => (j.source ?? 'imported') === source).map((j) => j.nativeId);
-		const res = await db
-			.prepare(
-				'SELECT id, native_id FROM jobs WHERE machine_id = ? AND source = ? AND native_id IS NOT NULL'
-			)
-			.bind(machineId, source)
-			.all<{ id: string; native_id: string }>();
-		for (const row of res.results ?? []) {
-			if (!ids.includes(row.native_id)) {
-				await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id).run();
-				await db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id).run();
-			}
+	const keepBySource = new Map<string, Set<string>>();
+	for (const job of uniqueJobs) {
+		const source = job.source ?? 'imported';
+		if (!keepBySource.has(source)) keepBySource.set(source, new Set());
+		keepBySource.get(source)!.add(job.nativeId);
+	}
+	for (const row of existingRes.results ?? []) {
+		if (!keepBySource.get(row.source)?.has(row.native_id)) {
+			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
+			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
 		}
 	}
+	if (statements.length > 0) await db.batch(statements);
 	return jobIds;
 }
 
@@ -662,64 +687,68 @@ export async function syncJobs(
  */
 export async function syncCloudJobs(db: D1Database, jobs: SyncJobInput[]): Promise<number> {
 	const now = new Date().toISOString();
-	for (const job of jobs) {
-		const existing = await db
-			.prepare(
-				"SELECT id FROM jobs WHERE source = 'cloudflare' AND machine_id IS NULL AND native_id = ?"
-			)
-			.bind(job.nativeId)
-			.first<{ id: string }>();
-		if (existing) {
-			await db
-				.prepare(
-					`UPDATE jobs SET name = ?, target = 'cloud', cron_expr = ?, timezone = ?, command = ?,
-					 enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
-				)
-				.bind(
-					job.name,
-					job.cronExpr,
-					job.timezone ?? 'UTC',
-					'',
-					job.enabled ? 1 : 0,
-					job.nextRunAt ?? null,
-					now,
-					existing.id
-				)
-				.run();
-		} else {
-			await db
-				.prepare(
-					`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-					 command, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-					 VALUES (?, ?, 'cloud', NULL, 'cloudflare', ?, ?, ?, ?, NULL, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
-				)
-				.bind(
-					crypto.randomUUID(),
-					job.name,
-					job.nativeId,
-					job.cronExpr,
-					job.timezone ?? 'UTC',
-					'',
-					job.enabled ? 1 : 0,
-					job.nextRunAt ?? null,
-					now,
-					now
-				)
-				.run();
-		}
-	}
+	// Same dedupe/batch treatment as syncJobs: last duplicate wins.
+	const uniqueJobs = [...new Map(jobs.map((j) => [j.nativeId, j] as const)).values()];
+	// One pre-select reused for existence checks and pruning.
 	const res = await db
 		.prepare(
 			"SELECT id, native_id FROM jobs WHERE source = 'cloudflare' AND machine_id IS NULL AND native_id IS NOT NULL"
 		)
 		.all<{ id: string; native_id: string }>();
-	const keep = new Set(jobs.map((j) => j.nativeId));
-	for (const row of res.results ?? []) {
-		if (!keep.has(row.native_id)) {
-			await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id).run();
-			await db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id).run();
+	const existingByNativeId = new Map<string, string>();
+	for (const row of res.results ?? []) existingByNativeId.set(row.native_id, row.id);
+	const statements: D1PreparedStatement[] = [];
+	for (const job of uniqueJobs) {
+		const existingId = existingByNativeId.get(job.nativeId);
+		if (existingId) {
+			statements.push(
+				db
+					.prepare(
+						`UPDATE jobs SET name = ?, target = 'cloud', cron_expr = ?, timezone = ?, command = ?,
+						 enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
+					)
+					.bind(
+						job.name,
+						job.cronExpr,
+						job.timezone ?? 'UTC',
+						'',
+						job.enabled ? 1 : 0,
+						job.nextRunAt ?? null,
+						now,
+						existingId
+					)
+			);
+		} else {
+			statements.push(
+				db
+					.prepare(
+						`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
+						 command, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+						 VALUES (?, ?, 'cloud', NULL, 'cloudflare', ?, ?, ?, ?, NULL, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
+					)
+					.bind(
+						crypto.randomUUID(),
+						job.name,
+						job.nativeId,
+						job.cronExpr,
+						job.timezone ?? 'UTC',
+						'',
+						job.enabled ? 1 : 0,
+						job.nextRunAt ?? null,
+						now,
+						now
+					)
+			);
 		}
 	}
+	const keep = new Set(uniqueJobs.map((j) => j.nativeId));
+	for (const row of res.results ?? []) {
+		if (!keep.has(row.native_id)) {
+			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
+			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
+		}
+	}
+	if (statements.length > 0) await db.batch(statements);
 	return jobs.length;
 }
 
@@ -748,28 +777,29 @@ export async function recordRun(
 	if (!job) return null;
 	const id = crypto.randomUUID();
 	const now = new Date().toISOString();
-	await db
-		.prepare(
-			`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, trigger, stdout_truncated, stderr_truncated, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		)
-		.bind(
-			id,
-			job.id,
-			input.startedAt,
-			input.finishedAt,
-			input.exitCode,
-			input.trigger,
-			// Local run output never leaves the machine (metadata-only):
-			// stored empty even if a client sends it.
-			'',
-			'',
-			now
-		)
-		.run();
-	await db
-		.prepare('UPDATE jobs SET last_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?')
-		.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
-		.run();
+	// Insert + job update are independent writes — one batch, one round trip.
+	await db.batch([
+		db
+			.prepare(
+				`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, trigger, stdout_truncated, stderr_truncated, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			)
+			.bind(
+				id,
+				job.id,
+				input.startedAt,
+				input.finishedAt,
+				input.exitCode,
+				input.trigger,
+				// Local run output never leaves the machine (metadata-only):
+				// stored empty even if a client sends it.
+				'',
+				'',
+				now
+			),
+		db
+			.prepare('UPDATE jobs SET last_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?')
+			.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
+	]);
 	return id;
 }

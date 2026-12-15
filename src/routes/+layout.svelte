@@ -39,7 +39,6 @@
 			{/each}
 		</nav>
 	</header>
-
 	<main id="main" tabindex="-1">
 		{@render children()}
 	</main>
