@@ -32,7 +32,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const isPublic =
-		path === '/login' || path.startsWith('/auth/') || isApi || path.startsWith('/_app/');
+		path === '/login' ||
+		path.startsWith('/auth/') ||
+		path.startsWith('/.well-known/') ||
+		isApi ||
+		path.startsWith('/_app/');
 
 	// Public paths skip the session lookup entirely: /login verifies the
 	// session itself (in its load), /auth and /api have their own auth, and

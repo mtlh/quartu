@@ -4,8 +4,8 @@
 	"urls": ["https://quartu.matthewtlharvey.workers.dev/"],
 	"budgets": {
 		"lcp": {
-			"max": 1500,
-			"regression": 10
+			"max": 1200,
+			"regression": 20
 		},
 		"cls": {
 			"max": 0.05,
@@ -16,8 +16,8 @@
 			"severity": "warn"
 		},
 		"fcp": {
-			"max": 1800,
-			"regression": 15
+			"max": 1200,
+			"regression": 20
 		},
 		"ttfb": {
 			"max": 800,
@@ -25,7 +25,7 @@
 			"severity": "warn"
 		},
 		"js": {
-			"max": 61440,
+			"max": 4096,
 			"regression": 10
 		},
 		"css": {
@@ -43,13 +43,13 @@
 			"regression": 10
 		},
 		"total": {
-			"max": 1572864,
+			"max": 16384,
 			"regression": 10,
 			"severity": "warn"
 		},
 		"requests": {
-			"max": 24,
-			"regression": 10
+			"max": 6,
+			"regression": 100
 		},
 		"failedRequests": {
 			"max": 0,
@@ -66,7 +66,7 @@
 			"severity": "warn"
 		},
 		"longTasks": {
-			"max": 10,
+			"max": 3,
 			"regression": 20,
 			"severity": "warn"
 		},

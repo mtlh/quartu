@@ -21,18 +21,21 @@ baseline is tracked.
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
 were derived with `pulse init --from <url>` then reviewed/tightened by hand.
 
-Update (same day): the web app now ships **zero client JS** (`csr = false`
-in `src/routes/+layout.ts` — the UI has no client-side interactivity; every
-page is SSR + native form posts). Local pulse medians went from
-JS 51.4 KiB / 16 requests / 58 KiB total / LCP 758 ms to
-JS 0 / 1 request / ~4.3 KiB / LCP ~637 ms on `/`, `/local`, `/cloud`,
-`/runs`, `/settings`, and Lighthouse scores 100/100/100/100
-(performance/accessibility/best-practices/SEO) locally on those pages.
-The deployed-page budgets/baseline in `.pulse.json` are intentionally
-tightened only in the follow-up baseline refresh after this deploys: the
-`web` pulse job audits production on push to main and races the Release
-deploy, so ceilings that the pre-deploy build would violate must not land
-in the same push as the deploy itself.
+Update (same day, #35 + baseline refresh): the web app now ships **zero
+client JS** (`csr = false` in `src/routes/+layout.ts` — the UI has no
+client-side interactivity; every page is SSR + native form posts). Local
+pulse medians went from JS 51.4 KiB / 16 requests / 58 KiB total /
+LCP 758 ms to JS 0 / 1 request / ~4.3 KiB / LCP ~637 ms on `/`, `/local`,
+`/cloud`, `/runs`, `/settings`. Production scores **100 performance /
+100 accessibility / 100 best-practices / 100 SEO** in Lighthouse, and —
+with `static/llms.txt` plus the ARD manifest at
+`src/routes/.well-known/ard.json` added in the baseline-refresh change —
+100 agentic-browsing locally (verified pre-deploy; the deployed audit is
+the post-merge `web` pulse job). The deployed-page budgets/baseline were
+tightened in that follow-up, not in #35 itself: the `web` pulse job
+audits production on push to main and races the deploy, so ceilings that
+the pre-deploy build would violate must not land in the same push as the
+deploy itself.
 
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
@@ -40,19 +43,22 @@ Unauthenticated requests serve the sign-in shell (`finalUrl …/login?next=/`),
 so this gates the page every visitor loads first — **not** the authenticated
 dashboard, which pulse cannot reach without a session (see follow-ups below).
 
-| Metric       | Measured |   Budget (max) | Regression |
-| ------------ | -------: | -------------: | ---------: |
-| LCP / FCP    |  ~990 ms | 1500 / 1800 ms |  10% / 15% |
-| TTFB         |   ~35 ms |         800 ms |        20% |
-| CLS          |        0 |           0.05 |        20% |
-| TBT          |     0 ms |         200 ms |       warn |
-| JavaScript   | 49.5 KiB |         60 KiB |        10% |
-| CSS / fonts  |  0 / 0 B |  100 / 300 KiB |       warn |
-| Images       |      0 B |       100000 B |        10% |
-| Total weight | 54.2 KiB |        1.5 MiB |       warn |
-| Requests     |       14 |             24 |        10% |
-| Third-party  |  0 B / 0 |              0 |       warn |
-| Failed reqs  |        0 |              0 |         0% |
+| Metric       | Measured |  Budget (max) | Regression |
+| ------------ | -------: | ------------: | ---------: |
+| LCP / FCP    |  ~960 ms |   1200 ms ea. |        20% |
+| TTFB         |   ~55 ms |        800 ms |        20% |
+| CLS          |        0 |          0.05 |        20% |
+| TBT          |   ~10 ms |        200 ms |       warn |
+| JavaScript   |      0 B |         4 KiB |        10% |
+| CSS / fonts  |  0 / 0 B | 100 / 300 KiB |       warn |
+| Images       |      0 B |      100000 B |        10% |
+| Total weight |  5.1 KiB |        16 KiB |       warn |
+| Requests     |        2 |             6 |      100%† |
+| Third-party  |  0 B / 0 |             0 |       warn |
+| Failed reqs  |        0 |             0 |         0% |
+
+† Absolute ceiling is the gate: at a baseline of 2 requests the sign-in
+redirect chain, one extra request is +50%, so regression is 100%.
 
 The two debts frozen when these budgets were first set — `landmark-one-main`
 a11y ×1 (no `<main>`) and 1 CSP inline-style console error — were fixed by the
@@ -80,8 +86,8 @@ exit 0 except `unknownCmdMs`, which expects commander's exit 1.
 | `listOfflineMs`   |          ~155 ms† |       400 ms |
 | `statusOfflineMs` |          ~150 ms† |       400 ms |
 | `unknownCmdMs`    |          ~135 ms† |       400 ms |
-| `distBytes`       |       110,147 B † |    163,840 B |
-| `cliJsBytes`      |         3,539 B † |     12,288 B |
+| `distBytes`       |       110,347 B † |    163,840 B |
+| `cliJsBytes`      |         3,545 B † |     12,288 B |
 
 † Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
 start alone measures ~90 ms there); CI runners are faster. Timings drift
