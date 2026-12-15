@@ -1,0 +1,288 @@
+name: Release
+
+# Automatic releases when changes land on main (i.e. on merge):
+#
+# npm (@mtlh/quartu) — default is a MINOR bump (0.1.0 -> 0.2.0 -> 0.3.0 ...)
+#   whenever the CLI changes and the current version is already published.
+#   Manual major cuts for contract changes, pick one:
+#     * Actions -> Release -> Run workflow with bump=major, or
+#     * set cli/package.json + CLI_VERSION in cli/src/config.ts to the
+#       unpublished target version (e.g. 2.0.0) and merge — unpublished
+#       versions always publish as-is, no auto-bump, or
+#     * push a cli-v<version> tag matching cli/package.json.
+#   The bump commit + tag are pushed back to main by GITHUB_TOKEN, which
+#   GitHub does not use to trigger new workflow runs (and it carries
+#   [skip ci]), so a release cannot loop.
+#
+# Cloudflare — when web inputs change: apply D1 migrations (--remote), build,
+# deploy the web Worker; when workers/cron/** changes: deploy quartu-cron.
+# Keep this as the only automatic production deployer: if Workers Builds
+# Git integration auto-deploys production too, disable it in the dashboard
+# (Workers & Pages -> quartu -> Settings -> Builds) to avoid double deploys.
+#
+# Required repository secrets:
+#   NPM_TOKEN              npm automation token with publish rights to @mtlh
+#   CLOUDFLARE_API_TOKEN   account token: Workers Scripts Edit, Workers
+#                          Assets Edit, D1 Edit
+#   CLOUDFLARE_ACCOUNT_ID  Cloudflare account id
+#
+# Note: this change does NOT update the CLI/server wire contract beyond what
+# was already merged; contract-breaking majors stay a manual decision above.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'cli-v*'
+    paths:
+      - 'cli/src/**'
+      - 'cli/test/**'
+      - 'cli/package.json'
+      - 'cli/package-lock.json'
+      - 'cli/tsup.config.ts'
+      - 'src/**'
+      - 'migrations/**'
+      - 'workers/**'
+      - 'static/**'
+      - '_headers'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'wrangler.jsonc'
+      - 'vite.config.ts'
+      - 'cloudflare.config.ts'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'CLI version bump'
+        type: choice
+        options:
+          - minor
+          - major
+          - patch
+          - none
+        default: minor
+      npm:
+        description: 'Publish the CLI to npm'
+        type: boolean
+        default: true
+      cloudflare:
+        description: 'Apply migrations and deploy Cloudflare Workers'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      cli_changed: ${{ steps.detect.outputs.cli_changed }}
+      web_changed: ${{ steps.detect.outputs.web_changed }}
+      cron_changed: ${{ steps.detect.outputs.cron_changed }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect changed areas
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          INPUT_NPM: ${{ inputs.npm }}
+          INPUT_CLOUDFLARE: ${{ inputs.cloudflare }}
+        run: |
+          cli=false; web=false; cron=false
+          if [ "$EVENT_NAME" = "push" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            cli=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            [ "$INPUT_NPM" = "true" ] && cli=true
+            [ "$INPUT_CLOUDFLARE" = "true" ] && { web=true; cron=true; }
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+               && git diff --name-only "$BEFORE" "$GITHUB_SHA" >/tmp/changed.txt 2>/dev/null; then
+            grep -Eq '^cli/(src/|test/|package\.json$|package-lock\.json$|tsup\.config\.ts$)' /tmp/changed.txt && cli=true
+            grep -Eq '^(src/|migrations/|static/|_headers$|package\.json$|package-lock\.json$|wrangler\.jsonc$|vite\.config\.ts$|cloudflare\.config\.ts$)' /tmp/changed.txt && web=true
+            grep -Eq '^workers/cron/' /tmp/changed.txt && cron=true
+          else
+            cli=true; web=true; cron=true
+          fi
+          {
+            echo "cli_changed=$cli"
+            echo "web_changed=$web"
+            echo "cron_changed=$cron"
+          } >> "$GITHUB_OUTPUT"
+          echo "cli=$cli web=$web cron=$cron"
+
+  release-cli:
+    name: Publish CLI to npm
+    needs: detect
+    if: needs.detect.outputs.cli_changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Check NPM_TOKEN secret is set
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::NPM_TOKEN repository secret is missing. Add an npm automation token with publish rights to the @mtlh scope (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+      - name: Resolve version to publish
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          bump_with() {
+            npm version "$1" --no-git-tag-version --ignore-scripts >/dev/null
+            node -e "const fs=require('fs');const p='src/config.ts';const v=JSON.parse(fs.readFileSync('package.json','utf8')).version;fs.writeFileSync(p,fs.readFileSync(p,'utf8').replace(/CLI_VERSION = '[^']*'/, \"CLI_VERSION = '\"+v+\"'\"))"
+            echo "bumped: $1 -> $(node -p "require('./package.json').version")"
+          }
+          CURRENT=$(node -p "require('./package.json').version")
+          case "$EVENT_NAME" in
+            push)
+              if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+                if [ "$TAG_NAME" != "cli-v$CURRENT" ]; then
+                  echo "::error::Tag $TAG_NAME does not match cli/package.json version $CURRENT (expected cli-v$CURRENT)."
+                  exit 1
+                fi
+                echo "tag release of $CURRENT as-is"
+              elif npm view "@mtlh/quartu@$CURRENT" version >/dev/null 2>&1; then
+                bump_with minor
+              else
+                echo "$CURRENT is not published yet — releasing as-is (manual version cut)"
+              fi
+              ;;
+            workflow_dispatch)
+              case "$INPUT_BUMP" in
+                major) bump_with major ;;
+                minor) bump_with minor ;;
+                patch) bump_with patch ;;
+                none) echo "no bump requested — releasing $CURRENT as-is" ;;
+                *) echo "::error::Unknown bump: $INPUT_BUMP"; exit 1 ;;
+              esac
+              ;;
+          esac
+          VERSION=$(node -p "require('./package.json').version")
+          {
+            echo "current=$CURRENT"
+            echo "version=$VERSION"
+            if [ "$VERSION" != "$CURRENT" ]; then echo "bumped=true"; else echo "bumped=false"; fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install, test, type-check, build
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run build
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if npm view "@mtlh/quartu@$VERSION" version >/dev/null 2>&1; then
+            echo "@mtlh/quartu@$VERSION already published — skipping publish."
+          else
+            npm publish --access public
+          fi
+
+      - name: Commit version bump and tag back to main
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUMPED: ${{ steps.version.outputs.bumped }}
+        run: |
+          if [ "$BUMPED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package.json package-lock.json src/config.ts
+            git commit -m "chore(cli): release v$VERSION [skip ci]"
+            git push origin "HEAD:main"
+          fi
+          if git ls-remote --tags origin "refs/tags/cli-v$VERSION" | grep -q .; then
+            echo "tag cli-v$VERSION already exists remotely — skipping."
+          else
+            git tag "cli-v$VERSION"
+            git push origin "cli-v$VERSION"
+          fi
+
+  deploy-cloudflare:
+    name: Migrate and deploy Cloudflare
+    needs: detect
+    if: needs.detect.outputs.web_changed == 'true' || needs.detect.outputs.cron_changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check Cloudflare secrets are set
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secret(s):$missing. Create an account API token (Workers Scripts Edit, Workers Assets Edit, D1 Edit) and add both secrets under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply D1 migrations (remote)
+        if: needs.detect.outputs.web_changed == 'true'
+        run: npx wrangler d1 migrations apply quartu --remote
+
+      - name: Build web app
+        if: needs.detect.outputs.web_changed == 'true'
+        run: npm run build
+
+      - name: Deploy web Worker
+        if: needs.detect.outputs.web_changed == 'true'
+        run: npx wrangler deploy
+
+      - name: Deploy cron Worker
+        if: needs.detect.outputs.cron_changed == 'true'
+        run: npx wrangler deploy -c workers/cron/wrangler.jsonc
