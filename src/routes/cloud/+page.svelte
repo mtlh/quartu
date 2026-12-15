@@ -29,7 +29,7 @@
 			Name
 			<input class="text" name="name" placeholder="status-ping" required />
 		</label>
-		<label style="margin-left:0.5rem">
+		<label class="sp-l">
 			URL
 			<input
 				class="text"
@@ -39,19 +39,13 @@
 				required
 			/>
 		</label>
-		<label style="margin-left:0.5rem">
+		<label class="sp-l">
 			Cron
-			<input
-				class="text mono"
-				name="cron"
-				placeholder="*/15 * * * *"
-				required
-				style="min-width:11rem"
-			/>
+			<input class="text mono field-wide" name="cron" placeholder="*/15 * * * *" required />
 		</label>
-		<label style="margin-left:0.5rem">
+		<label class="sp-l">
 			Timezone
-			<input class="text mono" name="timezone" value="UTC" list="tzlist" style="min-width:10rem" />
+			<input class="text mono field-narrow" name="timezone" value="UTC" list="tzlist" />
 			<datalist id="tzlist">
 				<option value="UTC"></option>
 				<option value="Europe/London"></option>
@@ -62,9 +56,9 @@
 				<option value="Australia/Sydney"></option>
 			</datalist>
 		</label>
-		<button class="btn" type="submit" style="margin-left:0.75rem">Create</button>
+		<button class="btn sp-l-md" type="submit">Create</button>
 	</form>
-	<p class="muted" style="margin-top:0.5rem">
+	<p class="muted sp-t-xs">
 		Requires the live database (demo mode is read-only). A run is recorded on every fire;
 		non-2xx/3xx responses count as failures.
 	</p>

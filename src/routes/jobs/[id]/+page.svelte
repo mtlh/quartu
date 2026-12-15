@@ -69,12 +69,12 @@
 			<dd>{job.tags.join(', ')}</dd>{/if}
 	</dl>
 
-	<form method="POST" action="?/toggle" style="margin-top:1rem">
+	<form method="POST" action="?/toggle" class="sp-t">
 		<input type="hidden" name="enabled" value={String(!job.enabled)} />
 		<button class="btn secondary" type="submit">
 			{job.enabled ? 'Disable job' : 'Enable job'}
 		</button>
-		<span class="muted" style="margin-left:0.5rem">
+		<span class="muted sp-l">
 			Registry flag only for local jobs — the native scheduler entry is changed by <span
 				class="mono"
 			>

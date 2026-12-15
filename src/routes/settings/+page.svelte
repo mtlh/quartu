@@ -45,19 +45,19 @@
 			<input class="text" name="label" placeholder="windows-pc" required />
 		</label>
 		{#if data.machines.length > 0}
-			<label style="margin-left:0.75rem">
+			<label class="sp-l-md">
 				Machine (optional)
-				<select name="machineId" class="text" style="min-width:10rem">
+				<select name="machineId" class="text field-narrow">
 					<option value="">(bind on first sync)</option>
 					{#each data.machines as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
 				</select>
 			</label>
 		{/if}
-		<button class="btn" type="submit" style="margin-left:0.75rem">Create token</button>
+		<button class="btn sp-l-md" type="submit">Create token</button>
 	</form>
 
 	{#if data.tokens.length > 0}
-		<table class="jobs" style="margin-top:1rem">
+		<table class="jobs sp-t">
 			<thead>
 				<tr><th>Label</th><th>Created</th><th>Last used</th></tr>
 			</thead>
@@ -79,7 +79,7 @@
 	<form method="POST" action="?/logout">
 		<button class="btn secondary" type="submit">Log out</button>
 	</form>
-	<p class="muted" style="margin-top:0.75rem">
+	<p class="muted sp-t-sm">
 		CLI setup: <span class="mono">
 			npx @mtlh/quartu init --server &lt;your-url&gt; --token &lt;token&gt; --from task-scheduler
 		</span>

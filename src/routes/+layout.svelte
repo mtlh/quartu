@@ -37,5 +37,5 @@
 			{/each}
 		</nav>
 	</header>
-	{@render children()}
+	<main>{@render children()}</main>
 </div>

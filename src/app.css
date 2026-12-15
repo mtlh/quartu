@@ -274,3 +274,28 @@ input.text {
 	margin: 0;
 	word-break: break-word;
 }
+/* Spacing/width utilities replacing inline style="" attributes, which the
+   production CSP (style-src 'self' + nonce, no 'unsafe-inline') blocks. */
+.sp-t {
+	margin-top: 1rem;
+}
+.sp-t-sm {
+	margin-top: 0.75rem;
+}
+.sp-t-xs {
+	margin-top: 0.5rem;
+}
+.sp-l {
+	margin-left: 0.5rem;
+}
+.sp-l-md {
+	margin-left: 0.75rem;
+}
+.field-narrow,
+.text.field-narrow {
+	min-width: 10rem;
+}
+.field-wide,
+.text.field-wide {
+	min-width: 11rem;
+}

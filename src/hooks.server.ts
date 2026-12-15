@@ -31,11 +31,18 @@ export const handle: Handle = async ({ event, resolve }) => {
 		);
 	}
 
-	const authed = allowOpen || (await verifySession(getDb(), event.cookies.get(SESSION_COOKIE)));
-	event.locals.ownerAuthed = authed;
-
 	const isPublic =
 		path === '/login' || path.startsWith('/auth/') || isApi || path.startsWith('/_app/');
+
+	// Public paths skip the session lookup entirely: /login verifies the
+	// session itself (in its load), /auth and /api have their own auth, and
+	// /_app assets are static. This also removes a duplicate session query
+	// from every login page load. locals.ownerAuthed has no readers today;
+	// it is set to false for public paths (allowOpen still counts as authed).
+	const authed =
+		allowOpen ||
+		(isPublic ? false : await verifySession(getDb(), event.cookies.get(SESSION_COOKIE)));
+	event.locals.ownerAuthed = authed;
 	if (!authed && !isPublic) {
 		redirect(303, `/login?next=${encodeURIComponent(path)}`);
 	}
