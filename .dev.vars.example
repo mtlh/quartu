@@ -2,3 +2,11 @@
 # Allows serving pages with no QUARTU_OWNER_TOKEN set. NEVER set in production:
 # a DB-bound deployment without an owner token refuses to serve pages.
 QUARTU_ALLOW_OPEN=1
+
+# GitHub OAuth (optional; owner token works without it). Create an OAuth App at
+# https://github.com/settings/developers with callback
+# http://localhost:5173/auth/github/callback for local dev, or
+# https://<your-worker>/auth/github/callback in production.
+# QUARTU_GITHUB_CLIENT_ID=
+# QUARTU_GITHUB_CLIENT_SECRET=
+# QUARTU_ALLOWED_GITHUB_USERS=mtlh

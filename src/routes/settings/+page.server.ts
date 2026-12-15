@@ -2,7 +2,8 @@ import { cloudflareEnv } from '#lib/server/platform';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb, listTokens, createToken } from '#lib/server/db';
-import { OWNER_COOKIE, ownerToken } from '#lib/server/auth';
+import { OWNER_COOKIE, SESSION_COOKIE, ownerToken } from '#lib/server/auth';
+import { deleteSession } from '#lib/server/sessions';
 
 export const load: PageServerLoad = async () => {
 	const db = getDb();
@@ -38,6 +39,8 @@ export const actions: Actions = {
 		return { success: true, token, label };
 	},
 	logout: async ({ cookies }) => {
+		await deleteSession(getDb(), cookies.get(SESSION_COOKIE));
+		cookies.delete(SESSION_COOKIE, { path: '/' });
 		cookies.delete(OWNER_COOKIE, { path: '/' });
 		redirect(303, '/login');
 	}
