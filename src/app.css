@@ -82,6 +82,14 @@ body {
 	outline-offset: -2px;
 }
 
+/* Client-side navigations swap <main> in place (the shell stays mounted).
+   Reserve the scrollbar gutter up front so pages of different heights
+   don't change the layout width — and shift every line — when the
+   scrollbar appears or disappears between pages. */
+html {
+	scrollbar-gutter: stable;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,

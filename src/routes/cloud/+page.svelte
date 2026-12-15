@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
 	import type { PageProps } from './$types';
@@ -27,8 +28,9 @@
 	</p>
 {/if}
 
-<!-- Create form is behind a toggle (native <details>, no JS): the page
-	     opens straight on the cron list, and a failed submit re-opens it. -->
+<!-- Create form is behind a native <details> toggle: the page opens
+	     straight on the cron list, and a failed submit re-opens it. The
+	     form itself is enhanced (no full-page reload) when JS is available. -->
 <details class="create-details" open={!!form?.error}>
 	<summary class="create-toggle" aria-label="Toggle new HTTP job form">
 		<h2>Cloud jobs</h2>
@@ -43,6 +45,7 @@
 		method="POST"
 		action="?/createHttpJob"
 		aria-labelledby="new-http-job"
+		use:enhance
 	>
 		<h2 id="new-http-job">New HTTP job</h2>
 		<div class="form-group">
