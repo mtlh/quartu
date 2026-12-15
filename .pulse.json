@@ -1,0 +1,144 @@
+{
+	"preset": "mobile",
+	"runs": 3,
+	"urls": ["https://quartu.matthewtlharvey.workers.dev/"],
+	"budgets": {
+		"lcp": {
+			"max": 1500,
+			"regression": 10
+		},
+		"cls": {
+			"max": 0.05,
+			"regression": 20
+		},
+		"tbt": {
+			"max": 200,
+			"severity": "warn"
+		},
+		"fcp": {
+			"max": 1800,
+			"regression": 15
+		},
+		"ttfb": {
+			"max": 800,
+			"regression": 20,
+			"severity": "warn"
+		},
+		"js": {
+			"max": 61440,
+			"regression": 10
+		},
+		"css": {
+			"max": 102400,
+			"regression": 10,
+			"severity": "warn"
+		},
+		"fonts": {
+			"max": 307200,
+			"regression": 10,
+			"severity": "warn"
+		},
+		"images": {
+			"max": 100000,
+			"regression": 10
+		},
+		"total": {
+			"max": 1572864,
+			"regression": 10,
+			"severity": "warn"
+		},
+		"requests": {
+			"max": 24,
+			"regression": 10
+		},
+		"failedRequests": {
+			"max": 0,
+			"regression": 0
+		},
+		"thirdPartyBytes": {
+			"max": 0,
+			"regression": 10,
+			"severity": "warn"
+		},
+		"thirdPartyRequests": {
+			"max": 0,
+			"regression": 10,
+			"severity": "warn"
+		},
+		"longTasks": {
+			"max": 10,
+			"regression": 20,
+			"severity": "warn"
+		},
+		"thirdPartyMainThread": {
+			"max": 200,
+			"regression": 20,
+			"severity": "warn"
+		},
+		"consoleErrors": {
+			"max": 1,
+			"regression": 0
+		},
+		"a11y": {
+			"maxViolations": 1,
+			"maxNew": 0,
+			"maxNewByImpact": {
+				"critical": 0,
+				"serious": 0
+			}
+		}
+	},
+	"actions": [
+		{
+			"name": "cli-startup",
+			"label": "CLI startup",
+			"kind": "command",
+			"command": "node",
+			"args": ["scripts/cli-bench.mjs"],
+			"runs": 1,
+			"timeoutMs": 180000,
+			"budgets": {
+				"duration": {
+					"max": "90s",
+					"regression": 100,
+					"label": "CLI bench total"
+				},
+				"versionMs": {
+					"max": "400ms",
+					"regression": 100,
+					"label": "--version"
+				},
+				"helpMs": {
+					"max": "600ms",
+					"regression": 100,
+					"label": "--help"
+				},
+				"doctorHelpMs": {
+					"max": "600ms",
+					"regression": 100,
+					"label": "doctor --help"
+				},
+				"listMs": {
+					"max": "600ms",
+					"regression": 100,
+					"label": "list --json"
+				},
+				"distBytes": {
+					"max": 262144,
+					"regression": 10,
+					"format": "bytes",
+					"label": "cli/dist size"
+				},
+				"cliJsBytes": {
+					"max": 65536,
+					"regression": 10,
+					"format": "bytes",
+					"label": "cli.js size"
+				}
+			}
+		}
+	],
+	"report": {
+		"outDir": ".pulse"
+	}
+}

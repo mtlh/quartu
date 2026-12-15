@@ -1,0 +1,108 @@
+# Quartu benchmarks — pulse-audit adoption
+
+Quartu uses [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit) (pinned
+devDependency, bin `pulse`) the same way pulse-audit gates itself: one config
+for the live web page and an actions-only self config for the CLI. Budgets are
+absolute ceilings several times the measured medians, plus regression deltas
+against a committed baseline — CI should only fail on a real regression.
+
+## Configs
+
+| File               | Scope                                                     | Baseline                              |
+| ------------------ | --------------------------------------------------------- | ------------------------------------- |
+| `.pulse.json`      | Deployed web page (mobile, 3 runs) + `cli-startup` action | `.pulse/baseline.json` committed      |
+| `.pulse-self.json` | Actions only: `cli-startup` (no Chrome, no network)       | none committed; absolute budgets only |
+
+Reports (`.pulse/report.*`, `.pulse-self/`) are gitignored; only the web
+baseline is tracked.
+
+## Budgets and measured values
+
+Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
+were derived with `pulse init --from <url>` then reviewed/tightened by hand.
+
+### Web (`https://quartu.matthewtlharvey.workers.dev/`)
+
+Unauthenticated requests serve the sign-in shell (`finalUrl …/login?next=/`),
+so this gates the page every visitor loads first — **not** the authenticated
+dashboard, which pulse cannot reach without a session (see follow-ups below).
+
+| Metric       | Measured |   Budget (max) | Regression |
+| ------------ | -------: | -------------: | ---------: |
+| LCP / FCP    |  ~990 ms | 1500 / 1800 ms |  10% / 15% |
+| TTFB         |   ~35 ms |         800 ms |        20% |
+| CLS          |        0 |           0.05 |        20% |
+| TBT          |     0 ms |         200 ms |       warn |
+| JavaScript   | 49.5 KiB |         60 KiB |        10% |
+| CSS / fonts  |  0 / 0 B |  100 / 300 KiB |       warn |
+| Images       |      0 B |       100000 B |        10% |
+| Total weight | 54.2 KiB |        1.5 MiB |       warn |
+| Requests     |       14 |             24 |        10% |
+| Third-party  |  0 B / 0 |              0 |       warn |
+| Failed reqs  |        0 |              0 |         0% |
+
+Frozen debt, recorded not hidden (tighten when fixed):
+
+- **a11y ×1** — `landmark-one-main` (serious): the shell has no `<main>`.
+  Budget: `maxViolations: 1, maxNew: 0` (no new violations, ever).
+- **console errors ×1** — CSP `style-src` blocks Svelte applying an inline
+  style. Budget: `max: 1`.
+
+### CLI (`scripts/cli-bench.mjs`, the `cli-startup` action)
+
+Adapted from pulse-audit's own `cli-bench.mjs`: one discarded warm-up, then
+7 samples per case, median cold-process wall time. `list --json` runs with an
+empty temp `XDG_CONFIG_HOME` so it is offline and hermetic. Every case must
+exit 0.
+
+| Metric         | Measured (median) | Budget (max) |
+| -------------- | ----------------: | -----------: |
+| `versionMs`    |            ~95 ms |       400 ms |
+| `helpMs`       |           ~100 ms |       600 ms |
+| `doctorHelpMs` |           ~100 ms |       600 ms |
+| `listMs`       |            ~95 ms |       600 ms |
+| `distBytes`    |    70,058 B total |    262,144 B |
+| `cliJsBytes`   |          25,627 B |     65,536 B |
+
+`--version`/`--help` staying near bare-Node startup is the point: command
+implementations load lazily (`await import(...)` inside each action in
+`cli/src/cli.ts`). An eager heavy import into the entry point shows up here
+immediately. In `.pulse.json` the timing budgets use a 100% regression
+threshold (absolute ceilings unchanged): at ~100 ms scale, warmed/idle
+variance on shared runners swings medians by tens of percent, so the ceiling
+is the gate and the baseline delta catches 2× blowups. `.pulse-self.json`
+keeps 25% — inert with no committed baseline, meaningful for a same-machine
+local `--update-baseline`.
+
+## Running
+
+```sh
+npm ci && npm --prefix cli ci
+
+npm run bench:cli                       # builds cli/, prints bench medians (--json for JSON)
+npx pulse audit -c .pulse-self.json     # the PR gate, locally
+npx pulse audit                         # web + CLI vs committed baseline (needs Chrome + cli/dist)
+npx pulse doctor                        # environment verdict
+
+npx pulse audit --update-baseline       # after an intentional change: review the diff,
+                                        # tighten budgets in .pulse.json, commit all three
+npx pulse baseline prune                # after removing a URL from the config
+```
+
+## CI (`.github/workflows/pulse.yml`)
+
+- `cli-perf` — every PR and push to main: builds `cli/dist`, runs
+  `.pulse-self.json`. No baseline, absolute ceilings only.
+- `web` — push to main / manual dispatch only: installs Chrome, runs
+  `pulse doctor --skip-network`, then the full `.pulse.json` audit against
+  the committed baseline. It audits the **deployed** site, so on PRs it
+  would only measure production; the local equivalent is `npx pulse audit`.
+
+## Follow-ups (deliberately out of scope here)
+
+- Authenticated dashboard pages (`/`, `/local`, `/cloud`, `/runs`) behind
+  GitHub OAuth — pulse supports cookie/header auth; needs a CI-safe session.
+- Fixing the two frozen debts above (add `<main>` landmark; resolve the CSP
+  inline-style console error), then tightening both budgets to 0.
+- Web build-output size budgets (`.svelte-kit/output`) alongside the
+  deployed-page audit.

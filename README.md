@@ -82,6 +82,25 @@ Remember to apply D1 migrations and set the GitHub OAuth secrets on the web
 Worker. CLI publishing: `npm login` once and `npm publish` in `cli/`, or set an
 `NPM_TOKEN` repo secret and push a `cli-v<version>` tag (`.github/workflows/release-cli.yml`).
 
+## Performance benchmarks (pulse-audit)
+
+This repo is gated by [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit):
+`.pulse.json` budgets the deployed web page (mobile, 3 runs, committed
+baseline in `.pulse/baseline.json`) and, via a `cli-startup` command action
+(`scripts/cli-bench.mjs`), the CLI's `--version`/`--help`/`doctor --help`/
+`list --json` startup medians and `cli/dist` size. `.pulse-self.json` is the
+actions-only config CI runs on every PR (`.github/workflows/pulse.yml`); the
+full web audit runs on push to `main`. Budgets are ceilings several times the
+measured medians (web LCP ~990 ms / JS 49.5 KiB; CLI startup ~100 ms,
+`cli/dist` ~68 KiB). Details, measured tables and update flow:
+[docs/benchmarks.md](docs/benchmarks.md).
+
+```sh
+npm run bench:cli                    # CLI medians (builds cli/ first)
+npx pulse audit -c .pulse-self.json  # PR gate, locally
+npx pulse audit                      # web + CLI vs baseline (needs Chrome)
+```
+
 ## Security
 
 See [SECURITY.md](SECURITY.md). Key rules: tokens are hashed at rest; a machine
