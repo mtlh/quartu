@@ -41,12 +41,14 @@ dashboard, which pulse cannot reach without a session (see follow-ups below).
 | Third-party  |  0 B / 0 |              0 |       warn |
 | Failed reqs  |        0 |              0 |         0% |
 
-Frozen debt, recorded not hidden (tighten when fixed):
-
-- **a11y ×1** — `landmark-one-main` (serious): the shell has no `<main>`.
-  Budget: `maxViolations: 1, maxNew: 0` (no new violations, ever).
-- **console errors ×1** — CSP `style-src` blocks Svelte applying an inline
-  style. Budget: `max: 1`.
+The two debts frozen when these budgets were first set — `landmark-one-main`
+a11y ×1 (no `<main>`) and 1 CSP inline-style console error — were fixed by the
+UI/accessibility modernization (#32: `<main id="main">` + skip link, and
+`'unsafe-hashes'` + the exact sha256 for SvelteKit's aria-live announcer in
+`vite.config.ts`). Deployed audits now measure 0/0, so both budgets are
+tightened to `max: 0` / `maxViolations: 0` (baseline refreshed at the same
+time; the CLI size baselines also moved for the intentional cli-web-parity
+command surface, #30).
 
 ### CLI (`scripts/cli-bench.mjs`, the `cli-startup` action)
 
@@ -61,8 +63,11 @@ exit 0.
 | `helpMs`       |           ~100 ms |       600 ms |
 | `doctorHelpMs` |           ~100 ms |       600 ms |
 | `listMs`       |            ~95 ms |       600 ms |
-| `distBytes`    |    70,058 B total |    262,144 B |
-| `cliJsBytes`   |          25,627 B |     65,536 B |
+| `distBytes`    |  102,273 B total† |    262,144 B |
+| `cliJsBytes`   |         50,569 B† |     65,536 B |
+
+† Post-parity (0.2.0 command surface) + lazy-entry build. Timings drift with
+machine load; the budgets, not the medians, are the contract.
 
 `--version`/`--help` staying near bare-Node startup is the point: command
 implementations load lazily (`await import(...)` inside each action in
@@ -102,7 +107,5 @@ npx pulse baseline prune                # after removing a URL from the config
 
 - Authenticated dashboard pages (`/`, `/local`, `/cloud`, `/runs`) behind
   GitHub OAuth — pulse supports cookie/header auth; needs a CI-safe session.
-- Fixing the two frozen debts above (add `<main>` landmark; resolve the CSP
-  inline-style console error), then tightening both budgets to 0.
 - Web build-output size budgets (`.svelte-kit/output`) alongside the
   deployed-page audit.

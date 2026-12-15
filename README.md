@@ -108,8 +108,8 @@ baseline in `.pulse/baseline.json`) and, via a `cli-startup` command action
 `list --json` startup medians and `cli/dist` size. `.pulse-self.json` is the
 actions-only config CI runs on every PR (`.github/workflows/pulse.yml`); the
 full web audit runs on push to `main`. Budgets are ceilings several times the
-measured medians (web LCP ~990 ms / JS 49.5 KiB; CLI startup ~100 ms,
-`cli/dist` ~68 KiB). Details, measured tables and update flow:
+measured medians (web LCP ~990 ms / JS 49 KiB; CLI startup ~100 ms,
+`cli/dist` ~100 KiB at 0.2.0). Details, measured tables and update flow:
 [docs/benchmarks.md](docs/benchmarks.md).
 
 ```sh

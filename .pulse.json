@@ -76,11 +76,11 @@
 			"severity": "warn"
 		},
 		"consoleErrors": {
-			"max": 1,
+			"max": 0,
 			"regression": 0
 		},
 		"a11y": {
-			"maxViolations": 1,
+			"maxViolations": 0,
 			"maxNew": 0,
 			"maxNewByImpact": {
 				"critical": 0,
