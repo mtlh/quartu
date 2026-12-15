@@ -21,6 +21,19 @@ baseline is tracked.
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
 were derived with `pulse init --from <url>` then reviewed/tightened by hand.
 
+Update (same day): the web app now ships **zero client JS** (`csr = false`
+in `src/routes/+layout.ts` — the UI has no client-side interactivity; every
+page is SSR + native form posts). Local pulse medians went from
+JS 51.4 KiB / 16 requests / 58 KiB total / LCP 758 ms to
+JS 0 / 1 request / ~4.3 KiB / LCP ~637 ms on `/`, `/local`, `/cloud`,
+`/runs`, `/settings`, and Lighthouse scores 100/100/100/100
+(performance/accessibility/best-practices/SEO) locally on those pages.
+The deployed-page budgets/baseline in `.pulse.json` are intentionally
+tightened only in the follow-up baseline refresh after this deploys: the
+`web` pulse job audits production on push to main and races the Release
+deploy, so ceilings that the pre-deploy build would violate must not land
+in the same push as the deploy itself.
+
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
 Unauthenticated requests serve the sign-in shell (`finalUrl …/login?next=/`),
@@ -55,29 +68,38 @@ command surface, #30).
 Adapted from pulse-audit's own `cli-bench.mjs`: one discarded warm-up, then
 7 samples per case, median cold-process wall time. `list --json` runs with an
 empty temp `XDG_CONFIG_HOME` so it is offline and hermetic. Every case must
-exit 0.
+exit 0 except `unknownCmdMs`, which expects commander's exit 1.
 
-| Metric         | Measured (median) | Budget (max) |
-| -------------- | ----------------: | -----------: |
-| `versionMs`    |            ~95 ms |       400 ms |
-| `helpMs`       |           ~100 ms |       600 ms |
-| `doctorHelpMs` |           ~100 ms |       600 ms |
-| `listMs`       |            ~95 ms |       600 ms |
-| `distBytes`    |  102,273 B total† |    262,144 B |
-| `cliJsBytes`   |         50,569 B† |     65,536 B |
+| Metric            | Measured (median) | Budget (max) |
+| ----------------- | ----------------: | -----------: |
+| `versionMs`       |       ~90–105 ms† |       250 ms |
+| `helpMs`          |       ~90–105 ms† |       250 ms |
+| `doctorHelpMs`    |          ~130 ms† |       400 ms |
+| `addHttpHelpMs`   |          ~130 ms† |       400 ms |
+| `listMs`          |          ~150 ms† |       400 ms |
+| `listOfflineMs`   |          ~155 ms† |       400 ms |
+| `statusOfflineMs` |          ~150 ms† |       400 ms |
+| `unknownCmdMs`    |          ~135 ms† |       400 ms |
+| `distBytes`       |       110,147 B † |    163,840 B |
+| `cliJsBytes`      |         3,539 B † |     12,288 B |
 
-† Post-parity (0.2.0 command surface) + lazy-entry build. Timings drift with
-machine load; the budgets, not the medians, are the contract.
+† Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
+start alone measures ~90 ms there); CI runners are faster. Timings drift
+with machine load; the budgets, not the medians, are the contract.
 
-`--version`/`--help` staying near bare-Node startup is the point: command
-implementations load lazily (`await import(...)` inside each action in
-`cli/src/cli.ts`). An eager heavy import into the entry point shows up here
-immediately. In `.pulse.json` the timing budgets use a 100% regression
-threshold (absolute ceilings unchanged): at ~100 ms scale, warmed/idle
-variance on shared runners swings medians by tens of percent, so the ceiling
-is the gate and the baseline delta catches 2× blowups. `.pulse-self.json`
-keeps 25% — inert with no committed baseline, meaningful for a same-machine
-local `--update-baseline`.
+`--version`/`--help` staying near bare-Node startup is the point: the
+entry point (`cli/src/cli.ts`, ~3.5 KiB) answers both itself and only
+dynamically imports the full program (`cli/src/main.ts`) for real
+commands; inside actions, config (Zod)/client/state likewise load lazily,
+and `list`/`status` skip those chunks entirely when no config/project
+file exists on disk (light `cli/src/paths.ts` checks). An eager heavy
+import into the entry point shows up here immediately — `cliJsBytes`
+guards exactly that. In `.pulse.json` timing regression is 50% (was
+100%): the absolute ceilings are the gate, the baseline delta catches
+blowups above noise. `.pulse-self.json` keeps 25% — inert with no
+committed baseline, meaningful for a same-machine local
+`--update-baseline`. All bench cases must exit 0 except `unknownCmdMs`,
+which asserts commander's exit-1 error path.
 
 ## Running
 

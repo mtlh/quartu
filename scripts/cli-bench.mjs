@@ -69,14 +69,20 @@ if (!existsSync(cli)) {
 const benchHome = mkdtempSync(path.join(tmpdir(), 'quartu-bench-'));
 
 // Each case is one cold Node process, exactly how a user invokes the CLI.
+// `expectStatus` defaults to 0; the unknown-command case asserts
+// commander's exit-1 error path stays on the fast startup path too.
 const cases = [
 	{ metric: 'versionMs', args: [cli, '--version'] },
 	{ metric: 'helpMs', args: [cli, '--help'] },
 	{ metric: 'doctorHelpMs', args: [cli, 'doctor', '--help'] },
-	{ metric: 'listMs', args: [cli, 'list', '--json'] }
+	{ metric: 'addHttpHelpMs', args: [cli, 'add-http', '--help'] },
+	{ metric: 'listMs', args: [cli, 'list', '--json'] },
+	{ metric: 'listOfflineMs', args: [cli, 'list', '--offline', '--json'] },
+	{ metric: 'statusOfflineMs', args: [cli, 'status', '--offline', '--json'] },
+	{ metric: 'unknownCmdMs', args: [cli, 'boguscmd'], expectStatus: 1 }
 ];
 
-function runOnce(label, args) {
+function runOnce(label, args, expectStatus = 0) {
 	const started = performance.now();
 	const result = spawnSync(process.execPath, args, {
 		cwd: repoRoot,
@@ -92,7 +98,7 @@ function runOnce(label, args) {
 		windowsHide: true
 	});
 	const durationMs = performance.now() - started;
-	if (result.error || result.status !== 0) {
+	if (result.error || result.status !== expectStatus) {
 		const detail = (result.stderr ?? '').trim().split(/\r?\n/).slice(-3).join(' ');
 		throw new Error(
 			`${label} failed (exit ${result.status ?? 'none'}): ${result.error?.message ?? detail}`
@@ -120,10 +126,10 @@ function dirBytes(dir) {
 try {
 	const metrics = {};
 	for (const testCase of cases) {
-		runOnce(testCase.metric, testCase.args); // discarded warm-up
+		runOnce(testCase.metric, testCase.args, testCase.expectStatus); // discarded warm-up
 		const timings = [];
 		for (let index = 0; index < samples; index += 1) {
-			timings.push(runOnce(testCase.metric, testCase.args));
+			timings.push(runOnce(testCase.metric, testCase.args, testCase.expectStatus));
 		}
 		metrics[testCase.metric] = Math.round(median(timings));
 	}
