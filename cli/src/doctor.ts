@@ -11,11 +11,7 @@ import {
 	type MachineConfig
 } from './config.js';
 import { tryLoadState } from './state.js';
-import {
-	isPosixPlatform,
-	probeUserCrontab,
-	type CommandRunner
-} from './posix.js';
+import type { CommandRunner } from './posix.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -107,8 +103,11 @@ export async function runDoctor(
 				};
 			}
 		}
-		if (isPosixPlatform(platform)) {
+		if (platform === 'linux' || platform === 'darwin') {
 			try {
+				// Lazy: keep the crontab backend graph out of the doctor chunk
+				// on Windows (same lazy pattern as main.ts actions).
+				const { probeUserCrontab } = await import('./posix.js');
 				await probeUserCrontab({ platform, runner: opts.runner });
 				return { name: 'crontab', status: 'pass', detail: 'reachable' };
 			} catch (e) {

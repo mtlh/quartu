@@ -1,4 +1,4 @@
-import type { ScannedJob } from './scan-windows.js';
+import type { ScannedJob } from './scan-shared.js';
 import { isPosixPlatform, scanPosixTasks, type PosixBackendOpts } from './posix.js';
 
 /**

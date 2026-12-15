@@ -1,5 +1,5 @@
 import { isValidCron } from './cron.js';
-import { localTimeZone, mergeScannedJobs, type ScannedJob } from './scan-windows.js';
+import { localTimeZone, mergeScannedJobs, type ScannedJob } from './scan-shared.js';
 
 /**
  * Pure user-crontab backend shared by Linux and macOS (the one native

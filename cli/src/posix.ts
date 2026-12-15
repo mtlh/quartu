@@ -6,7 +6,7 @@ import {
 	upsertManagedCrontabEntry,
 	quartuNativeId
 } from './crontab.js';
-import type { ScannedJob } from './scan-windows.js';
+import type { ScannedJob } from './scan-shared.js';
 
 /**
  * POSIX (Linux/macOS) crontab IO backend.
