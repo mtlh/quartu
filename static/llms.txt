@@ -1,0 +1,12 @@
+# Quartu
+
+> Quartu is a cron control plane: every cron you own — local jobs on your own machines and cloud/HTTP jobs — in one registry, visible from the web UI and the CLI. Local job commands never leave the machine (only a SHA-256 fingerprint is synced); HTTP jobs are fired by a Cloudflare Worker on schedule.
+
+Quartu is a single-owner, sign-in-gated web app. The public pages are the sign-in screen and this file; the app itself (overview, local/cloud job lists, run history, settings) requires GitHub sign-in. The CLI, `@mtlh/quartu`, is the programmatic twin of the web registry: it discovers Windows Task Scheduler jobs, syncs them to the registry, manages HTTP (web) cron jobs, and reports run metadata.
+
+## Links
+
+- [Quartu web app](https://quartu.matthewtlharvey.workers.dev/): Sign-in page for the cron control plane (the app itself requires GitHub sign-in).
+- [Quartu CLI on npm (@mtlh/quartu)](https://www.npmjs.com/package/@mtlh/quartu): Install with `npx @mtlh/quartu init --server <url> --token <token> --from task-scheduler`.
+- [Add an HTTP cron job from the CLI](https://www.npmjs.com/package/@mtlh/quartu): `quartu add-http <name> --url https://example.com/healthz --cron "*/15 * * * *"` creates or updates a web cron job fired by the quartu-cron Worker.
+- [Quartu source & benchmarks](https://github.com/mtlh/quartu): Source code, pulse/Lighthouse performance budgets, and design docs.
