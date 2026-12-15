@@ -1,22 +1,21 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const job = $derived(data.job);
-
-	function fmt(d: string | null): string {
-		if (!d) return '—';
-		const date = new Date(d);
-		return Number.isNaN(date.getTime()) ? d : date.toLocaleString();
-	}
 </script>
 
 <svelte:head>
 	<title>{job.name} — Quartu</title>
 </svelte:head>
 
-<p><a href={job.target === 'local' ? resolve('/local') : resolve('/cloud')}>← back</a></p>
+<p class="back">
+	<a class="back-link" href={job.target === 'local' ? resolve('/local') : resolve('/cloud')}>
+		<span aria-hidden="true">←</span> Back to {job.target === 'local' ? 'local' : 'cloud'} jobs
+	</a>
+</p>
 <h1 class="page-title">{job.name}</h1>
 <p class="subtitle">
 	<span class="badge">{job.target}</span>
@@ -30,7 +29,7 @@
 	<p class="banner"><strong>Demo data</strong> — enable/disable is a no-op until D1 is bound.</p>
 {/if}
 
-<section class="card">
+<section class="card" aria-label="Job details">
 	<dl class="dl">
 		<dt>Schedule</dt>
 		<dd class="mono">
@@ -54,14 +53,23 @@
 		<dt>Last status</dt>
 		<dd>{job.lastStatus ?? 'unknown'}</dd>
 		<dt>Last run</dt>
-		<dd>{fmt(job.lastRunAt)}</dd>
+		<dd>
+			<time datetime={dateTimeAttr(job.lastRunAt)}>{formatDateTime(job.lastRunAt)}</time>
+		</dd>
 		<dt>Next run</dt>
-		<dd>{job.enabled ? fmt(job.nextRunAt) : '— (disabled)'}</dd>
+		<dd>
+			{#if job.enabled}
+				<time datetime={dateTimeAttr(job.nextRunAt)}>{formatDateTime(job.nextRunAt)}</time>
+			{:else}
+				— (disabled)
+			{/if}
+		</dd>
 		{#if job.enabled && data.previews.length > 0}
 			<dt>Upcoming</dt>
 			<dd>
 				{#each data.previews as p (p)}
-					<span class="mono">{fmt(p)}</span><br />
+					<span class="mono"><time datetime={dateTimeAttr(p)}>{formatDateTime(p)}</time></span><br
+					/>
 				{/each}
 			</dd>
 		{/if}
@@ -69,49 +77,58 @@
 			<dd>{job.tags.join(', ')}</dd>{/if}
 	</dl>
 
-	<form method="POST" action="?/toggle" style="margin-top:1rem">
+	<form class="btn-row" method="POST" action="?/toggle">
 		<input type="hidden" name="enabled" value={String(!job.enabled)} />
 		<button class="btn secondary" type="submit">
 			{job.enabled ? 'Disable job' : 'Enable job'}
 		</button>
-		<span class="muted" style="margin-left:0.5rem">
-			Registry flag only for local jobs — the native scheduler entry is changed by <span
-				class="mono"
-			>
+		<span class="hint">
+			Registry flag only for local jobs — the native scheduler entry is changed by <code>
 				quartu install/uninstall
-			</span>. Cloud/HTTP jobs honour this flag immediately.
+			</code>. Cloud/HTTP jobs honour this flag immediately.
 		</span>
 	</form>
 </section>
 
-<section class="card">
-	<h2>Run history</h2>
+<section class="card card--table" aria-labelledby="run-history">
+	<h2 id="run-history">Run history</h2>
 	{#if data.runs.length === 0}
 		<p class="empty">
-			No runs recorded yet. Runs are reported by <span class="mono">quartu run</span> (Phase 3) or Phase
-			4 cloud execution.
+			No runs recorded yet. Runs are reported by <code>quartu run</code> (Phase 3) or Phase 4 cloud execution.
 		</p>
 	{:else}
-		<table class="jobs">
-			<thead>
-				<tr><th>Started</th><th>Trigger</th><th>Exit</th><th>Output</th></tr>
-			</thead>
-			<tbody>
-				{#each data.runs as run (run.id)}
+		<!-- Scrollable regions must be keyboard-focusable. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history">
+			<table class="jobs">
+				<caption class="visually-hidden">Run history for {job.name}</caption>
+				<thead>
 					<tr>
-						<td>{fmt(run.startedAt)}</td>
-						<td>{run.trigger}</td>
-						<td>{run.exitCode ?? '—'}</td>
-						<td>
-							{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
-							{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
-							{#if !run.stdout && !run.stderr}<span class="muted">
-									{job.target === 'local' ? 'output kept on machine' : '—'}
-								</span>{/if}
-						</td>
+						<th scope="col">Started</th>
+						<th scope="col">Trigger</th>
+						<th scope="col">Exit</th>
+						<th scope="col">Output</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each data.runs as run (run.id)}
+						<tr>
+							<td>
+								<time datetime={dateTimeAttr(run.startedAt)}>{formatDateTime(run.startedAt)}</time>
+							</td>
+							<td>{run.trigger}</td>
+							<td>{run.exitCode ?? '—'}</td>
+							<td>
+								{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
+								{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
+								{#if !run.stdout && !run.stderr}<span class="muted">
+										{job.target === 'local' ? 'output kept on machine' : '—'}
+									</span>{/if}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{/if}
 </section>

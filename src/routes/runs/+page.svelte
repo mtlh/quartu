@@ -1,15 +1,10 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-
-	function fmt(d: string | null): string {
-		if (!d) return '—';
-		const date = new Date(d);
-		return Number.isNaN(date.getTime()) ? d : date.toLocaleString();
-	}
 </script>
 
 <svelte:head>
@@ -21,30 +16,44 @@
 
 <DemoBanner mode={data.mode} />
 
-<section class="card">
+<section class="card card--table" aria-label="Runs">
 	{#if data.runs.length === 0}
 		<p class="empty">No runs yet.</p>
 	{:else}
-		<table class="jobs">
-			<thead>
-				<tr><th>Job</th><th>Started</th><th>Exit</th><th>Trigger</th></tr>
-			</thead>
-			<tbody>
-				{#each data.runs as run (run.id)}
+		<!-- Scrollable regions must be keyboard-focusable. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Runs">
+			<table class="jobs">
+				<caption class="visually-hidden">Latest runs</caption>
+				<thead>
 					<tr>
-						<td>
-							<a href={resolve('/jobs/[id]', { id: run.jobId })}>{run.jobName || run.jobId}</a>
-						</td>
-						<td>{fmt(run.startedAt)}</td>
-						<td>
-							{#if run.exitCode === 0}<span class="badge ok">0</span>
-							{:else if run.exitCode !== null}<span class="badge failed">{run.exitCode}</span>
-							{:else}—{/if}
-						</td>
-						<td>{run.trigger}</td>
+						<th scope="col">Job</th>
+						<th scope="col">Started</th>
+						<th scope="col">Exit</th>
+						<th scope="col">Trigger</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each data.runs as run (run.id)}
+						<tr>
+							<td>
+								<a href={resolve('/jobs/[id]', { id: run.jobId })}>{run.jobName || run.jobId}</a>
+							</td>
+							<td>
+								<time datetime={dateTimeAttr(run.startedAt)}>{formatDateTime(run.startedAt)}</time>
+							</td>
+							<td>
+								{#if run.exitCode === 0}<span class="badge ok">exit 0</span>
+								{:else if run.exitCode !== null}<span class="badge failed">
+										exit {run.exitCode}
+									</span>
+								{:else}—{/if}
+							</td>
+							<td>{run.trigger}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{/if}
 </section>
