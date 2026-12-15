@@ -71,10 +71,42 @@ leave the machine — only the references are synced.
 | `quartu uninstall <id> [--dry-run]`                                                                    | Delete only the `\Quartu\<id>` entry created by `install`. It **never** touches imported/native tasks (e.g. `\Microsoft\...`) — sanitization strips path separators so the target cannot escape the `\Quartu\` namespace. |
 | `quartu prune [--dry-run]`                                                                             | Remove stale entries — snapshot jobs no longer present in Task Scheduler — from the local snapshot only. (Server-side prune happens via the next `sync` diff.)                                                   |
 
+## Cron expressions
+
+Both the web app/Worker (`src/lib/cron.ts`) and this CLI (`cli/src/cron.ts`) accept the same
+extended 5-field dialect — `minute hour day-of-month month day-of-week` — validated identically
+on `add`/`add-http`, the web `/cloud` form and `POST /api/v1/http/jobs`, with an error that says
+*why* an expression was rejected:
+
+| Feature | Forms | Notes |
+|---|---|---|
+| Base | `*`, `*/5`, `9`, `9/15` (= 9..max/step), `1-5`, `1-10/2`, `1,15` | Lists, ranges and steps as usual |
+| Names | `JAN`–`DEC` (month), `SUN`–`SAT` (day-of-week) | Three letters, case-insensitive, anywhere a number is allowed (values, ranges, lists, steps; name/number ranges may mix, e.g. `1-FRI`). Day-of-week 0 and 7 are both Sunday. Full names (`JANUARY`, `MONDAY`) are rejected |
+| Aliases | `@yearly`/`@annually` → `0 0 1 1 *`, `@monthly` → `0 0 1 * *`, `@weekly` → `0 0 * * 0`, `@daily`/`@midnight` → `0 0 * * *`, `@hourly` → `0 * * * *` | Whole expression only; `@reboot` and unknown aliases are rejected |
+| `?` | `0 9 ? * MON`, `0 9 15 * ?` | Whole day-of-month/day-of-week field only; means unrestricted (like `*`) |
+| `L` (dom) | `0 9 L * *` | Last day of the month; whole field only |
+| `<day>W` (dom) | `0 9 15W * *`, `0 9 1W * *` | Nearest weekday (Mon–Fri) to that day within the month: Saturday → Friday before (Mon 3rd for the 1st), Sunday → Monday after (Friday before at month-end); a day past month-end (e.g. `31W` in April) clamps to the last day first. Whole field only |
+| `<weekday>L` (dow) | `0 9 * * 5L`, `0 9 * * FRIL` | Last such weekday of the month; whole field only (bare `L` in day-of-week is rejected — use e.g. `6L`) |
+| `<weekday>#<n>` (dow) | `0 9 * * 5#3`, `0 9 * * FRI#3` | n-th such weekday of the month, n = 1–5; months without an n-th occurrence are skipped. Whole field only |
+
+Day-of-month/day-of-week keep standard Vixie **OR semantics** when both are restricted; `*`
+and `?` are unrestricted and every other form (including the L/W/# specials) is restricted — so
+`0 9 L * 5` fires on the last day of the month *or* on Fridays, while `0 9 ? * 5#3` fires only on
+the third Friday.
+
+**Explicitly not supported** (rejected with a specific error, never silently reinterpreted):
+6/7-field expressions with seconds and/or a year field — execution granularity is 1 minute
+everywhere (cron Worker trigger, native schedulers), so second-level schedules cannot be
+honoured honestly; `L-<n>` offsets and `LW`; combining L/W/#/`?` into lists, ranges or steps;
+names in the minute/hour/day-of-month fields.
+
 ## Install schedules (cron subset)
 
 `install` resolves the job from project `.quartu.json` first, then the last-sync snapshot;
-`--cron` overrides its expression. Only this 5-field subset maps to `schtasks`:
+`--cron` overrides its expression. The expression is normalised first (aliases expanded,
+JAN–DEC/SUN–SAT names → numbers, `?` → `*`), so `@weekly`, `MON` and `?` forms install or
+refuse exactly like their numeric equivalents (`MON-FRI` refuses exactly like `1-5`; L/W/#
+specials refuse — they have no equivalent in this subset). Only this 5-field subset maps to `schtasks`:
 
 | Cron | schtasks |
 |---|---|
@@ -85,7 +117,7 @@ leave the machine — only the references are synced.
 | `M H D * *` (numeric day-of-month list) | `/sc MONTHLY /d D,… /st HH:MM` |
 
 Anything else — ranges, steps in hour/dom/dow, a restricted month field, dom **and** dow both
-restricted, or day/month names — is refused with exit 2. Create such a task natively if needed,
+restricted, or L/W/# specials — is refused with exit 2. Create such a task natively if needed,
 then run `quartu sync` to import it. `--dry-run` prints the exact `schtasks` command without
 running it. `--name <label>` overrides the task-name segment under `\Quartu\` (default: the job
 id, sanitized, with a warning on stderr if sanitization changed it); uninstall by that segment.

@@ -1,4 +1,4 @@
-import { isValidCron, nextRun } from '#lib/cron';
+import { cronValidationError, nextRun } from '#lib/cron';
 import { demoJobs, demoMachines, demoRuns } from '#lib/demo';
 import type { Job, JobStatus, Machine, Run, TokenInfo } from '#lib/types';
 import { hashToken } from './auth';
@@ -406,8 +406,9 @@ export function validateHttpJob(input: {
 	const prefixResult = validateExpectBodyPrefix(input.expectBodyPrefix);
 	if ('error' in prefixResult) return prefixResult;
 	const { expectBodyPrefix } = prefixResult;
-	if (!isValidCron(cronExpr)) {
-		return { error: `Invalid cron expression: ${cronExpr}` };
+	const cronError = cronValidationError(cronExpr);
+	if (cronError) {
+		return { error: `Invalid cron expression: ${cronExpr} — ${cronError}` };
 	}
 	try {
 		new Intl.DateTimeFormat('en-US', { timeZone: timezone });

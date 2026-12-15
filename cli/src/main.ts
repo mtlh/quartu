@@ -1115,7 +1115,7 @@ export function createProgram(): Command {
 	const addCmd = new Command('add')
 		.description('Add a local job to .quartu.json (create it if needed), optionally install + sync')
 		.argument('<id>', 'project job id')
-		.requiredOption('--cron <expr>', '5-field cron expression (e.g. "0 3 * * *")')
+		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported (e.g. "0 3 * * MON-FRI")')
 		.requiredOption('--cmd <command>', 'command to run locally')
 		.option('--name <label>', 'display name (default: id)')
 		.option('--cwd <path>', 'working directory for the job')
@@ -1141,9 +1141,10 @@ export function createProgram(): Command {
 		try {
 			const { ConfigError, defaultProjectConfigPath, upsertProjectJob } =
 				await import('./config.js');
-			const { isValidCron } = await import('./cron.js');
-			if (!isValidCron(local.cron)) {
-				throw new ConfigError(`Invalid cron expression: ${local.cron} (5 numeric fields: minute hour dom month dow)`);
+			const { cronValidationError } = await import('./cron.js');
+			const cronError = cronValidationError(local.cron);
+			if (cronError) {
+				throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
 			}
 			const env: Record<string, string> = {};
 			for (const entry of local.env ?? []) {
@@ -1194,7 +1195,7 @@ export function createProgram(): Command {
 		.alias('create-http')
 		.argument('<name>', 'job name (same-name jobs are updated in place, never duplicated)')
 		.requiredOption('--url <url>', 'http(s) URL to GET on schedule')
-		.requiredOption('--cron <expr>', '5-field cron expression')
+		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported')
 		.option('--timezone <tz>', 'IANA timezone (default UTC)')
 		.option('--header <name:value>', 'request header, repeatable; ${QUARTU_*} in values is env-expanded locally (https URLs only)', (v: string, prev: string[] = []) => [...prev, v])
 		.option('--timeout <seconds>', 'per-run fetch timeout in seconds, 1–300 (default 60)')
@@ -1216,9 +1217,10 @@ export function createProgram(): Command {
 		};
 		try {
 			const { ConfigError } = await import('./config.js');
-			const { isValidCron, isValidTimeZone } = await import('./cron.js');
+			const { cronValidationError, isValidTimeZone } = await import('./cron.js');
 			const { parseHeaderFlags } = await import('./client.js');
-			if (!isValidCron(local.cron)) throw new ConfigError(`Invalid cron expression: ${local.cron}`);
+			const cronError = cronValidationError(local.cron);
+			if (cronError) throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
 			const timezone = local.timezone ?? 'UTC';
 			if (!isValidTimeZone(timezone)) throw new ConfigError(`Unknown timezone: ${timezone}`);
 			let url: URL;

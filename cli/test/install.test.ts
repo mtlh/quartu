@@ -24,21 +24,39 @@ describe('cronToSchtasks', () => {
 		['0 0 * * 7', { sc: 'WEEKLY', d: 'SUN', st: '00:00' }],
 		['0 6 * * 6', { sc: 'WEEKLY', d: 'SAT', st: '06:00' }],
 		['30 2 1,15 * *', { sc: 'MONTHLY', d: '1,15', st: '02:30' }],
-		['0 4 28 * *', { sc: 'MONTHLY', d: '28', st: '04:00' }]
+		['0 4 28 * *', { sc: 'MONTHLY', d: '28', st: '04:00' }],
+		// Extended dialect: aliases/names/? normalise to their numeric equivalents.
+		['@daily', { sc: 'DAILY', st: '00:00' }],
+		['@midnight', { sc: 'DAILY', st: '00:00' }],
+		['@weekly', { sc: 'WEEKLY', d: 'SUN', st: '00:00' }],
+		['@monthly', { sc: 'MONTHLY', d: '1', st: '00:00' }],
+		['0 3 * * MON', { sc: 'WEEKLY', d: 'MON', st: '03:00' }],
+		['0 3 * * MON,WED', { sc: 'WEEKLY', d: 'MON,WED', st: '03:00' }],
+		['0 3 * * 1', { sc: 'WEEKLY', d: 'MON', st: '03:00' }],
+		['0 3 ? * *', { sc: 'DAILY', st: '03:00' }],
+		['0 3 ? * MON', { sc: 'WEEKLY', d: 'MON', st: '03:00' }],
+		['0 3 15 * ?', { sc: 'MONTHLY', d: '15', st: '03:00' }]
 	])('maps %s', (expr, expected) => {
 		expect(cronToSchtasks(expr)).toEqual(expected);
 	});
 
 	it.each([
-		'0 3 * * 1-5', // dow range
+		'0 3 * * 1-5', // dow range (numeric)
+		'0 3 * * MON-FRI', // dow range (named) — refuses exactly like 1-5
 		'0 3 1-10 * *', // dom range
 		'0 3 * 1 *', // month restricted
-		'0 3 * JAN *', // month name
+		'0 3 * JAN *', // named month restricts the month exactly like 1
 		'0 */2 * * *', // step in hour
 		'*/5 9 * * *', // minute step with restricted hour
 		'0 9-17 * * *', // hour range
 		'0 3 1 * 1', // dom and dow both restricted
-		'0 3 * * MON', // dow name
+		'0 3 1 * MON', // dom and dow both restricted (named dow)
+		'@yearly', // expands to a restricted month — like 0 0 1 1 *
+		'@hourly', // expands to 0 * * * * — the minutely branch only takes * or */N minutes
+		'0 3 L * *', // last-day special has no schtasks equivalent here
+		'0 3 15W * *', // nearest-weekday special
+		'0 3 * * 5#3', // nth-weekday special
+		'0 3 * * FRIL', // last-weekday special (named)
 		'0 3 * * * *', // 6 fields
 		'0 3 * *', // 4 fields
 		'60 3 * * *', // minute out of range
@@ -46,7 +64,7 @@ describe('cronToSchtasks', () => {
 		'0 3 32 * *', // dom out of range
 		'0 3 * * 8', // dow out of range
 		'*/0 * * * *', // zero step
-		'0 3 ? * *' // quartz placeholder
+		'@reboot' // invalid alias
 	])('returns null for unsupported %s', (expr) => {
 		expect(cronToSchtasks(expr)).toBeNull();
 	});
