@@ -104,34 +104,54 @@
 					"label": "CLI bench total"
 				},
 				"versionMs": {
-					"max": "400ms",
-					"regression": 100,
+					"max": "250ms",
+					"regression": 50,
 					"label": "--version"
 				},
 				"helpMs": {
-					"max": "600ms",
-					"regression": 100,
+					"max": "250ms",
+					"regression": 50,
 					"label": "--help"
 				},
 				"doctorHelpMs": {
-					"max": "600ms",
-					"regression": 100,
+					"max": "400ms",
+					"regression": 50,
 					"label": "doctor --help"
 				},
+				"addHttpHelpMs": {
+					"max": "400ms",
+					"regression": 50,
+					"label": "add-http --help"
+				},
 				"listMs": {
-					"max": "600ms",
-					"regression": 100,
+					"max": "400ms",
+					"regression": 50,
 					"label": "list --json"
 				},
+				"listOfflineMs": {
+					"max": "400ms",
+					"regression": 50,
+					"label": "list --offline --json"
+				},
+				"statusOfflineMs": {
+					"max": "400ms",
+					"regression": 50,
+					"label": "status --offline --json"
+				},
+				"unknownCmdMs": {
+					"max": "400ms",
+					"regression": 50,
+					"label": "unknown command"
+				},
 				"distBytes": {
-					"max": 262144,
+					"max": 163840,
 					"regression": 10,
 					"format": "bytes",
 					"label": "cli/dist size"
 				},
 				"cliJsBytes": {
-					"max": 65536,
-					"regression": 10,
+					"max": 12288,
+					"regression": 25,
 					"format": "bytes",
 					"label": "cli.js size"
 				}

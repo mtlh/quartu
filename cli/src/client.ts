@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { CLI_VERSION, ConfigError, expandEnvVars, machineOsLabel } from './config.js';
+import { ConfigError, expandEnvVars, machineOsLabel } from './paths.js';
+import { CLI_VERSION } from './version.js';
 
 /**
  * SHA-256 fingerprint of a local job command. This is the ONLY thing about

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { commandFingerprint, type SyncJobInput } from './client.js';
-import { defaultUserConfigDir } from './config.js';
+import { defaultUserConfigDir } from './paths.js';
 
 export interface StateJobSnapshot extends Omit<SyncJobInput, 'commandFingerprint'> {
 	/**

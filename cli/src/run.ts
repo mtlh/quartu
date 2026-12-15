@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
-import { expandEnvInRecord, expandEnvVars, type ProjectJob } from './config.js';
+import { expandEnvInRecord, expandEnvVars } from './paths.js';
+import type { ProjectJob } from './config.js';
 
 const execFileAsync = promisify(execFile);
 

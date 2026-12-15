@@ -14,17 +14,21 @@
 			"timeoutMs": 180000,
 			"budgets": {
 				"duration": { "max": "90s", "regression": 25, "label": "CLI bench total" },
-				"versionMs": { "max": "400ms", "regression": 25, "label": "--version" },
-				"helpMs": { "max": "600ms", "regression": 25, "label": "--help" },
-				"doctorHelpMs": { "max": "600ms", "regression": 25, "label": "doctor --help" },
-				"listMs": { "max": "600ms", "regression": 25, "label": "list --json" },
+				"versionMs": { "max": "250ms", "regression": 25, "label": "--version" },
+				"helpMs": { "max": "250ms", "regression": 25, "label": "--help" },
+				"doctorHelpMs": { "max": "400ms", "regression": 25, "label": "doctor --help" },
+				"addHttpHelpMs": { "max": "400ms", "regression": 25, "label": "add-http --help" },
+				"listMs": { "max": "400ms", "regression": 25, "label": "list --json" },
+				"listOfflineMs": { "max": "400ms", "regression": 25, "label": "list --offline --json" },
+				"statusOfflineMs": { "max": "400ms", "regression": 25, "label": "status --offline --json" },
+				"unknownCmdMs": { "max": "400ms", "regression": 25, "label": "unknown command" },
 				"distBytes": {
-					"max": 262144,
+					"max": 163840,
 					"regression": 10,
 					"format": "bytes",
 					"label": "cli/dist size"
 				},
-				"cliJsBytes": { "max": 65536, "regression": 10, "format": "bytes", "label": "cli.js size" }
+				"cliJsBytes": { "max": 12288, "regression": 25, "format": "bytes", "label": "cli.js size" }
 			}
 		}
 	],
