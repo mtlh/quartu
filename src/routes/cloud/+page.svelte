@@ -81,7 +81,7 @@
 						required
 					/>
 					<span class="field-help" id="job-url-help">
-						Fetched on every fire. Must use <code>https://</code> when headers are set.
+						Fetched on every fire. Must use <code>https://</code> when headers or a body are set.
 					</span>
 				</label>
 			</div>
@@ -103,7 +103,10 @@
 						required
 					/>
 					<span class="field-help" id="job-cron-help">
-						minute · hour · day of month · month · day of week
+						minute · hour · day of month · month · day of week. JAN–DEC / SUN–SAT names,
+						<code>@daily</code>/<code>@weekly</code> aliases, <code>?</code> (dom/dow), and
+						<code>L</code>/<code>W</code>/<code>#</code> specials supported; seconds/year forms are not
+						(1-minute execution).
 					</span>
 				</label>
 				<label class="field field--tz" for="job-timezone">
@@ -147,6 +150,62 @@
 		</div>
 
 		<div class="form-group">
+			<h3 class="form-group-title">Request</h3>
+			<div class="job-form-grid">
+				<label class="field field--method" for="job-method">
+					<span class="field-head">Method</span>
+					<select
+						class="text mono"
+						id="job-method"
+						name="method"
+						aria-describedby="job-method-help"
+					>
+						<option value="GET" selected>GET</option>
+						<option value="POST">POST</option>
+						<option value="PUT">PUT</option>
+						<option value="PATCH">PATCH</option>
+						<option value="DELETE">DELETE</option>
+						<option value="HEAD">HEAD</option>
+					</select>
+					<span class="field-help" id="job-method-help">
+						Default GET (a plain fetch, as before).
+					</span>
+				</label>
+				<label class="field field--expected-status" for="job-expected-status">
+					<span class="field-head">Expected status <span class="field-opt">Optional</span></span>
+					<input
+						class="text mono"
+						id="job-expected-status"
+						name="expectedStatus"
+						type="number"
+						min="100"
+						max="599"
+						placeholder="201"
+						aria-describedby="job-expected-status-help"
+					/>
+					<span class="field-help" id="job-expected-status-help">
+						Exact status that counts as success. Default: any 2xx/3xx.
+					</span>
+				</label>
+				<label class="field field--body" for="job-body">
+					<span class="field-head">Request body <span class="field-opt">Optional</span></span>
+					<textarea
+						class="text mono"
+						id="job-body"
+						name="body"
+						rows="4"
+						spellcheck="false"
+						placeholder={'{"hello":"world"}'}
+						aria-describedby="job-body-help"></textarea>
+					<span class="field-help" id="job-body-help">
+						Sent as-is (POST/PUT/PATCH/DELETE only, max 16 KiB). Set Content-Type via headers below.
+						Stored but never shown; HTTPS only.
+					</span>
+				</label>
+			</div>
+		</div>
+
+		<div class="form-group">
 			<h3 class="form-group-title">Checks &amp; headers</h3>
 			<div class="job-form-grid">
 				<label class="field field--prefix" for="job-prefix">
@@ -185,8 +244,9 @@
 
 		<div class="form-footer">
 			<p class="hint" id="http-job-hint">
-				Requires the live database (demo mode is read-only). A run is recorded on every fire;
-				non-2xx/3xx responses count as failures, as do bodies not starting with the expected prefix.
+				Requires the live database (demo mode is read-only). A run is recorded on every fire; unless
+				an expected status is set, non-2xx/3xx responses count as failures, as do bodies not
+				starting with the expected prefix.
 			</p>
 			<button class="btn" type="submit">Create HTTP job</button>
 		</div>

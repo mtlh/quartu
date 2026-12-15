@@ -72,7 +72,7 @@ describe('parseQuartuCrontab (opt-in discovery)', () => {
 		expect(jobs[0]?.cronExpr).toBe('30 1 * * *');
 	});
 
-	it('preserves non-Quartu-dialect schedules verbatim with null cron', () => {
+	it('keeps extended-dialect schedules; non-dialect macros stay verbatim with null cron', () => {
 		const jobs = parseQuartuCrontab(
 			[
 				'@daily /bin/daily # quartu:daily-job',
@@ -81,8 +81,8 @@ describe('parseQuartuCrontab (opt-in discovery)', () => {
 			].join('\n')
 		);
 		expect(jobs.map((j) => [j.name, j.cronExpr, j.nativeSchedule])).toEqual([
-			['daily-job', null, '@daily'],
-			['named-job', null, '0 9 * JAN MON'],
+			['daily-job', '@daily', '@daily'],
+			['named-job', '0 9 * JAN MON', '0 9 * JAN MON'],
 			['boot-job', null, '@reboot']
 		]);
 		expect(jobs[0]?.command).toBe('/bin/daily');
@@ -195,12 +195,28 @@ describe('POSIX cron validation, segments, and quoting', () => {
 		}
 	});
 
+	it('cronToCrontab normalises the extended dialect (aliases, names, ?)', () => {
+		expect(cronToCrontab('@daily')).toBe('0 0 * * *');
+		expect(cronToCrontab('@weekly')).toBe('0 0 * * 0');
+		expect(cronToCrontab('0 9 * JAN MON')).toBe('0 9 * 1 1');
+		expect(cronToCrontab('0 9 ? * MON-FRI')).toBe('0 9 * * 1-5');
+	});
+
 	it('cronToCrontab rejects unmappable expressions', () => {
-		for (const expr of ['@daily', '0 3 * * MON', '0 3 * JAN *', '0 3 * * * *', '61 * * * *', '0 3 * *']) {
+		for (const expr of [
+			'@reboot',
+			'0 9 L * *',
+			'0 9 15W * *',
+			'0 9 * * 5L',
+			'0 9 * * 5#3',
+			'0 3 * * * *',
+			'61 * * * *',
+			'0 3 * *'
+		]) {
 			expect(cronToCrontab(expr), expr).toBeNull();
 		}
-		expect(unsupportedPosixCronMessage('@daily')).toContain('unsupported cron for crontab install: @daily');
-		expect(unsupportedPosixCronMessage('@daily')).toContain('quartu sync');
+		expect(unsupportedPosixCronMessage('@reboot')).toContain('unsupported cron for crontab install: @reboot');
+		expect(unsupportedPosixCronMessage('@reboot')).toContain('quartu sync');
 	});
 
 	it('sanitizes segments so they cannot escape the marker namespace', () => {

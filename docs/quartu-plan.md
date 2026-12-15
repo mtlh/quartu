@@ -1,6 +1,6 @@
 # Quartu — Design & Build Plan
 
-**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build. **Linux/macOS local support** (post-v1): the same commands work via the user crontab — Quartu-owned lines are tagged `# quartu:<segment>` (`nativeId` `quartu:<segment>`), only tagged lines are discovered/replaced/removed, `install` writes the numeric 5-field cron verbatim invoking `quartu run <id> --trigger scheduled`, and `run` executes via `/bin/sh` with process-group timeout kills. User crontab is the single POSIX backend (systemd user timers / launchd are non-goals, see §8); the backend sits behind injectable platform/runner seams unit-tested from the Windows dev host.
+**Status:** Phases 0–5 implemented + verified end-to-end live (2026-12-15) — a good MVP. HTTP jobs beyond bare GET (migration `0005`): per-job method (GET/POST/PUT/PATCH/DELETE/HEAD), optional text request body (≤16 KiB, stored in D1, redacted on reads) and optional exact expected status — defaults preserve legacy GET/2xx-3xx semantics exactly. Deployed: https://quartu.matthewtlharvey.workers.dev + `quartu-cron` Worker (every-minute Cron Trigger, shares D1) executing HTTP jobs; live proof: 191 local tasks synced to production, `quartu-cron:* * * * *` imported via `import-cloudflare`, and a `* * * * *` HTTP job created in the UI recorded `HTTP 200` runs from the cron Worker. Failure alerts: optional `QUARTU_ALERT_WEBHOOK_URL` secret (POSTed on failed runs, both executors). Extended cron dialect implemented in both parsers (JAN–DEC/SUN–SAT names, `@yearly`…`@hourly` aliases, `?`, dom `L`/`<day>W`, dow `<weekday>L`/`<weekday>#<n>`; 6/7-field seconds/year forms remain explicitly rejected — see §8). `install`/`uninstall` write `\Quartu\<id>` Task Scheduler entries calling `quartu run`. `@mtlh/quartu@0.1.0` published to npm 2026-12-15 (registry staging approval may be pending on npmjs.com); global CLI on the dev machine runs the same build. **Linux/macOS local support** (post-v1): the same commands work via the user crontab — Quartu-owned lines are tagged `# quartu:<segment>` (`nativeId` `quartu:<segment>`), only tagged lines are discovered/replaced/removed, `install` writes the normalised 5-field cron verbatim (aliases/names/`?` normalised; L/W/# specials refused — no Vixie equivalent) invoking `quartu run <id> --trigger scheduled`, and `run` executes via `/bin/sh` with process-group timeout kills. User crontab is the single POSIX backend (systemd user timers / launchd are non-goals, see §8); the backend sits behind injectable platform/runner seams unit-tested from the Windows dev host.
 **Decisions locked:** registry-first execution · Windows + Linux/macOS local (user crontab on POSIX) · Cloudflare-only cloud (v1) · private single-user access.
 
 > Implementation notes: SvelteKit 3 removed `event.platform` — bindings/secrets are read via
@@ -118,7 +118,7 @@ quartu sync [--dry-run] [--json]                 # push snapshot + pending run r
 quartu list [--local|--cloud|--http] [--offline] [--json]  # server registry (web views), offline fallback
 quartu status · machines · show <id> · runs [--job <id>]   # web overview / machines / job page / runs
 quartu add <id> --cron "<expr>" --cmd "<cmd>" [--install] [--sync]  # local job in .quartu.json
-quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>]  # web /cloud form twin (POST /api/v1/http/jobs)
+quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--method GET|POST|PUT|PATCH|DELETE|HEAD] [--body <text>] [--expect-status <code>]  # web /cloud form twin (POST /api/v1/http/jobs)
 quartu run <id>                                  # phase 3: execute locally, capture, report
 quartu install <id> | uninstall <id>             # phase 3: native entry → `quartu run <id>`
 quartu enable|disable <id> · delete <id> · prune
@@ -127,7 +127,8 @@ quartu enable|disable <id> · delete <id> · prune
 > **CLI ↔ web parity (implemented):** the CLI and the web are two access points to one
 > registry. Registry reads/management (`GET/PATCH/DELETE /api/v1/jobs[/:id]`, `GET /api/v1/runs`,
 > `GET /api/v1/machines`, `POST /api/v1/http/jobs`) use the machine token, and HTTP-job
-> validation is shared with the web form (`validateHttpJob` in `src/lib/server/db.ts`).
+> validation is shared with the web form (`validateHttpJob` in `src/lib/http-job.ts`,
+> re-exported from `src/lib/server/db.ts`).
 > The local-sync endpoint still force-maps everything it accepts to `target=local`.
 
 **Windows scan (v1 source):** `schtasks /query /fo CSV /v` → parse TaskName,
@@ -142,8 +143,9 @@ tasks import as `enabled=false`.
 marker `# quartu:<segment>` are Quartu-owned (a leading `#` means disabled);
 `native_id` is `quartu:<segment>`. The marker is the POSIX equivalent of the
 `\Quartu\` namespace: scan discovers only tagged lines, `install` creates/
-replaces only the target tagged line (cron verbatim from Quartu's numeric
-dialect — named/`@macro`/6-field expressions refuse with exit 2), and
+replaces only the target tagged line (normalised cron verbatim — aliases/
+names/`?` normalised, L/W/# specials and 6-field expressions refuse with
+exit 2), and
 `uninstall` removes only exact-segment tagged lines, so foreign crontab
 lines can never be touched (covered by unit tests). Sync stays
 metadata-only (SHA-256 fingerprint); `run` executes via `/bin/sh -c` with
@@ -165,7 +167,14 @@ Machine identity + token live only in the user config, never in a repo file.
    shown as _"queued — machine offline"_ when unreachable. Never pretend otherwise.
 3. **Phase 4 cloud.** A Cron Trigger in this Worker (1-min granularity) fires
    due `http` jobs; Cloudflare-native crons are imported from wrangler config/API.
-   Workers cannot run arbitrary shell — cloud jobs are HTTP-only, by design.
+   Workers cannot run arbitrary shell or containers — there is no shell to spawn
+   and no local filesystem/process model to execute in — so cloud jobs are
+   HTTP-only, by design. Within that constraint a job fires with its configured
+   method (GET/POST/PUT/PATCH/DELETE/HEAD, default GET), optional text body
+   (sent as-is; `Content-Type` via headers) and optional exact expected status
+   (default: the legacy 2xx/3xx rule, plus optional body-prefix check). Bodies
+   are stored in D1 only because the Worker must send them, require
+   `https://`, and are redacted on every read path like header values.
 4. **Token = sensitive.** A leaked machine token must not equal RCE: tokens
    authorize _reporting and definition sync for that machine only_. Commands
    are never pushed-and-executed without a prior local install/approval.
@@ -193,8 +202,28 @@ package sharing only the HTTP API contract. Release flow mirrors Pulse
 
 - **Non-goals v1:** public signup/multi-tenancy; systemd user timers and
   launchd as separate backends (the user crontab covers Linux + macOS with one
-  coherent backend); executing arbitrary shell in the
-  cloud; replacing OS schedulers (Quartu wraps them, doesn't fight them).
+  coherent backend); executing arbitrary shell or
+  containers in the cloud — a permanent non-goal by platform design (Workers
+  have no shell/process execution; faking a "cloud shell" target would break
+  the registry-first security model), HTTP methods/bodies/statuses are the
+  executable cloud surface; replacing OS schedulers (Quartu wraps them, doesn't fight them).
+- **Cron dialect (implemented):** 5 fields (`minute hour dom month dow`) with
+  `*`/steps/values/ranges/lists; JAN–DEC and SUN–SAT names anywhere a number
+  is allowed in month/dow (case-insensitive, mixed name/number ranges ok);
+  aliases `@yearly`/`@annually`, `@monthly`, `@weekly`, `@daily`/`@midnight`,
+  `@hourly`; `?` as whole-field wildcard in dom/dow (unrestricted, like `*`);
+  dom `L` (last day) and `<day>W` (nearest weekday within the month) and dow
+  `<weekday>L` (last such weekday) / `<weekday>#<n>` (n-th, 1–5) — specials
+  are whole-field only and count as restricted for the dom/dow OR rule. The
+  parser and matcher/nextRuns (incl. timezone/DST) are hand-rolled in
+  `src/lib/cron.ts` and mirrored in `cli/src/cron.ts` (validation +
+  normalisation for `install`); validation errors name the specific problem.
+- **Non-goal (cron):** 6/7-field seconds/year schedules, `L-<n>` offsets,
+  `LW`, week fields, `@reboot`. Seconds/year are rejected explicitly because
+  execution granularity is 1 minute (cron Worker trigger, native
+  schedulers) — a per-second schedule could not be honoured honestly.
+  (Native `install` normalises aliases/names/`?` before mapping; L/W/#
+  specials have no schtasks or Vixie-cron equivalent and refuse there.)
 - **Risks:** Task Scheduler trigger variety (mitigated by verbatim preservation);
   Cloudflare Cron 1-minute granularity + Worker limits (HTTP jobs only);
   output truncation hiding failures (exit code is the source of truth);

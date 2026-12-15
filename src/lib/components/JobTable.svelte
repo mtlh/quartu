@@ -6,12 +6,14 @@
 	let { jobs, caption = 'Jobs' }: { jobs: Job[]; caption?: string } = $props();
 
 	const command = (job: Job): string =>
-		job.url ??
-		(job.command
-			? job.command
-			: job.commandFingerprint
-				? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
-				: 'command withheld — local only');
+		job.target === 'http' && job.url
+			? `${job.method} ${job.url}${job.bodySet ? ' · body set' : ''}`
+			: (job.url ??
+				(job.command
+					? job.command
+					: job.commandFingerprint
+						? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
+						: 'command withheld — local only'));
 </script>
 
 {#if jobs.length === 0}

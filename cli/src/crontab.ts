@@ -1,4 +1,4 @@
-import { isValidCron } from './cron.js';
+import { isValidCron, normalizeCronExpr } from './cron.js';
 import { localTimeZone, mergeScannedJobs, type ScannedJob } from './scan-shared.js';
 
 /**
@@ -61,18 +61,25 @@ export function isQuartuCrontabLine(line: string): boolean {
 /**
  * Validate/normalize a cron expression for a user-crontab install.
  * Unlike schtasks, crontab speaks 5-field cron natively, so no translation
- * subset is needed: any expression in Quartu's numeric dialect
- * (`isValidCron`) maps verbatim. Named fields, @macros, and 6-field
- * expressions are refused (they would not round-trip through the
- * registry's numeric dialect).
+ * subset is needed: the expression is normalised with the shared extended
+ * dialect (`normalizeCronExpr` — aliases expanded, JAN–DEC/SUN–SAT names →
+ * numbers, `?` → `*`) and installed verbatim. The Quartz-style L/W/#
+ * specials have no Vixie-cron equivalent and are refused, as are invalid
+ * and 6/7-field expressions.
  */
 export function cronToCrontab(expr: string): string | null {
-	if (!isValidCron(expr)) return null;
-	return expr.trim().split(/\s+/).join(' ');
+	const normalized = normalizeCronExpr(expr);
+	if (!normalized) return null;
+	const fields = normalized.split(/\s+/);
+	const dom = fields[2] ?? '';
+	const dow = fields[4] ?? '';
+	if (/^(L|\d+W)$/i.test(dom)) return null;
+	if (/^(\d+)(L|#\d+)$/i.test(dow)) return null;
+	return normalized;
 }
 
 export function unsupportedPosixCronMessage(expr: string): string {
-	return `unsupported cron for crontab install: ${expr} — install a numeric 5-field cron expression (minute hour dom month dow) or create the crontab entry manually then \`quartu sync\``;
+	return `unsupported cron for crontab install: ${expr} — install a 5-field cron expression the user crontab can honour (aliases, JAN–DEC/SUN–SAT names and ? are normalised; L/W/# specials and 6/7-field forms are not supported) or create the crontab entry manually then \`quartu sync\``;
 }
 
 /** Render one managed crontab line: `<cron> <command> # quartu:<segment>`. */
@@ -203,11 +210,13 @@ function parseManagedLine(rawLine: string): ParsedManagedLine | null {
 
 	const macro = withoutMarker.match(MACRO_RE);
 	if (macro) {
-		// @macros are preserved verbatim (no cron translation attempted).
+		// Registry aliases (@daily etc.) are valid cronExprs in the extended
+		// dialect; @reboot and unknown macros stay non-cron, schedule verbatim.
+		const alias = `@${(macro[1] as string).toLowerCase()}`;
 		return {
 			segment,
 			enabled,
-			cronExpr: null,
+			cronExpr: isValidCron(alias) ? alias : null,
 			nativeSchedule: `@${macro[1]}`,
 			command: (macro[2] ?? '').trim()
 		};

@@ -2,7 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseHeaderFlags, QuartuClient, type RegistryJob } from '../src/client.js';
+import {
+	parseExpectStatusFlag,
+	parseHeaderFlags,
+	parseHttpBodyFlag,
+	parseHttpMethodFlag,
+	QuartuClient,
+	type RegistryJob
+} from '../src/client.js';
 import { isValidCron, isValidTimeZone } from '../src/cron.js';
 import { parseProjectConfig, removeProjectJob, upsertProjectJob } from '../src/config.js';
 
@@ -33,6 +40,10 @@ const job = {
 	headers: { 'X-Cron-Secret': '•••' },
 	timeoutMs: 60000,
 	expectBodyPrefix: null,
+	method: 'POST',
+	body: '•••',
+	bodySet: true,
+	expectedStatus: 201,
 	cwd: null,
 	nativeSchedule: null,
 	enabled: true,
@@ -74,6 +85,9 @@ describe('registry client (web parity)', () => {
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
 			expectBodyPrefix: 'ok',
+			method: 'POST',
+			body: '{"hello":"world"}',
+			expectedStatus: 201,
 			ifNotExists: true
 		});
 		expect(created.created).toBe(true);
@@ -84,10 +98,18 @@ describe('registry client (web parity)', () => {
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
 			expectBodyPrefix: 'ok',
+			method: 'POST',
+			body: '{"hello":"world"}',
+			expectedStatus: 201,
 			ifNotExists: true
 		});
 		// Server responses never carry real header values back.
 		expect(created.job.headers['X-Cron-Secret']).toBe('•••');
+		// Nor the real request body — reads carry only the redacted marker + set flag.
+		expect(created.job.body).toBe('•••');
+		expect(created.job.bodySet).toBe(true);
+		expect(created.job.method).toBe('POST');
+		expect(created.job.expectedStatus).toBe(201);
 
 		await client.patchJob('j1', { enabled: false });
 		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
@@ -140,14 +162,57 @@ describe('parseHeaderFlags', () => {
 	});
 });
 
+describe('add-http method/body/expect-status flag parsing', () => {
+	it('parseHttpMethodFlag uppercases, defaults to undefined, rejects unknown methods', () => {
+		expect(parseHttpMethodFlag(undefined)).toBeUndefined();
+		expect(parseHttpMethodFlag('post')).toBe('POST');
+		expect(parseHttpMethodFlag(' HEAD ')).toBe('HEAD');
+		for (const bad of ['FETCH', 'OPTIONS', '', 'GETS']) {
+			expect(() => parseHttpMethodFlag(bad), bad).toThrow(/--method/);
+		}
+	});
+
+	it('parseExpectStatusFlag accepts 100–599 only', () => {
+		expect(parseExpectStatusFlag(undefined)).toBeUndefined();
+		expect(parseExpectStatusFlag('201')).toBe(201);
+		expect(parseExpectStatusFlag(' 404 ')).toBe(404);
+		for (const bad of ['99', '600', 'abc', '200.5', '']) {
+			expect(() => parseExpectStatusFlag(bad), bad).toThrow(/--expect-status/);
+		}
+	});
+
+	it('parseHttpBodyFlag env-expands ${QUARTU_*} only', () => {
+		const env = { QUARTU_TOKEN: 's3cret', OTHER: 'nope' };
+		expect(parseHttpBodyFlag(undefined, env)).toBeUndefined();
+		expect(parseHttpBodyFlag('{"t":"${QUARTU_TOKEN}","o":"${OTHER}"}', env)).toBe(
+			'{"t":"s3cret","o":"${OTHER}"}'
+		);
+		expect(parseHttpBodyFlag('plain', env)).toBe('plain');
+	});
+});
+
 describe('cron validator (CLI parity with server dialect)', () => {
 	it('accepts the web dialect', () => {
-		for (const expr of ['* * * * *', '*/15 * * * *', '0 3 * * *', '0 9 1,15 * 1-5', '30 4 29 2 *']) {
+		for (const expr of [
+			'* * * * *',
+			'*/15 * * * *',
+			'0 3 * * *',
+			'0 9 1,15 * 1-5',
+			'30 4 29 2 *',
+			'0 3 * JAN *',
+			'0 9 * * MON-FRI',
+			'@daily',
+			'@weekly',
+			'0 9 ? * MON',
+			'0 9 L * *',
+			'0 9 15W * *',
+			'0 9 * * 5#3'
+		]) {
 			expect(isValidCron(expr), expr).toBe(true);
 		}
 	});
 
-	it('rejects out-of-range / malformed / named fields', () => {
+	it('rejects out-of-range / malformed / unsupported fields', () => {
 		for (const expr of [
 			'61 * * * *',
 			'* 24 * * *',
@@ -158,7 +223,9 @@ describe('cron validator (CLI parity with server dialect)', () => {
 			'0 3 * * * *',
 			'*/0 * * * *',
 			'5-1 * * * *',
-			'0 3 * JAN *',
+			'0 3 * * * * *',
+			'@reboot',
+			'0 9 L-3 * *',
 			''
 		]) {
 			expect(isValidCron(expr), expr).toBe(false);

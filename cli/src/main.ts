@@ -1106,6 +1106,11 @@ export function createProgram(): Command {
 					);
 					if (j.nativeId) process.stdout.write(`  Native ID: ${j.nativeId}\n`);
 					if (j.target === 'http') {
+						process.stdout.write(`  Method: ${j.method ?? 'GET'}\n`);
+						if (j.expectedStatus !== null && j.expectedStatus !== undefined)
+							process.stdout.write(`  Expected status: ${j.expectedStatus}\n`);
+						// Defensive redaction: server already masks the body; never print its content.
+						if (j.bodySet || j.body) process.stdout.write(`  Body: set\n`);
 						process.stdout.write(`  Timeout: ${j.timeoutMs / 1000}s\n`);
 						const headerNames = Object.keys(j.headers ?? {});
 						// Defensive redaction: server already masks values; never print them.
@@ -1195,7 +1200,7 @@ export function createProgram(): Command {
 	const addCmd = new Command('add')
 		.description('Add a local job to .quartu.json (create it if needed), optionally install + sync')
 		.argument('<id>', 'project job id')
-		.requiredOption('--cron <expr>', '5-field cron expression (e.g. "0 3 * * *")')
+		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported (e.g. "0 3 * * MON-FRI")')
 		.requiredOption('--cmd <command>', 'command to run locally')
 		.option('--name <label>', 'display name (default: id)')
 		.option('--cwd <path>', 'working directory for the job')
@@ -1221,9 +1226,10 @@ export function createProgram(): Command {
 		try {
 			const { ConfigError, defaultProjectConfigPath, upsertProjectJob } =
 				await import('./config.js');
-			const { isValidCron } = await import('./cron.js');
-			if (!isValidCron(local.cron)) {
-				throw new ConfigError(`Invalid cron expression: ${local.cron} (5 numeric fields: minute hour dom month dow)`);
+			const { cronValidationError } = await import('./cron.js');
+			const cronError = cronValidationError(local.cron);
+			if (cronError) {
+				throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
 			}
 			const env: Record<string, string> = {};
 			for (const entry of local.env ?? []) {
@@ -1273,11 +1279,15 @@ export function createProgram(): Command {
 		.description('Create/upsert an HTTP (web) cron job in the registry by name — CLI twin of the web /cloud form; fired by the quartu-cron Worker')
 		.alias('create-http')
 		.argument('<name>', 'job name (same-name jobs are updated in place, never duplicated)')
-		.requiredOption('--url <url>', 'http(s) URL to GET on schedule')
-		.requiredOption('--cron <expr>', '5-field cron expression')
+		.requiredOption('--url <url>', 'http(s) URL to fetch on schedule')
+		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported')
 		.option('--timezone <tz>', 'IANA timezone (default UTC)')
 		.option('--header <name:value>', 'request header, repeatable; ${QUARTU_*} in values is env-expanded locally (https URLs only)', (v: string, prev: string[] = []) => [...prev, v])
 		.option('--timeout <seconds>', 'per-run fetch timeout in seconds, 1–300 (default 60)')
+		.option('--method <method>', 'HTTP method: GET, POST, PUT, PATCH, DELETE or HEAD (default GET)')
+		.option('--body <text>', 'request body sent as-is (POST/PUT/PATCH/DELETE, https only, max 16 KiB); ${QUARTU_*} is env-expanded locally. Set Content-Type with --header')
+		.option('--data <text>', 'alias for --body')
+		.option('--expect-status <code>', 'exact response status that counts as success, 100–599 (default: any 2xx/3xx)')
 		.option('--expect-body-prefix <text>', 'run fails unless the trimmed response body starts with this text')
 		.option('--if-not-exists', 'if a job with this name exists, return it unchanged instead of updating')
 		.option('--disabled', 'create disabled (web form creates enabled)');
@@ -1290,15 +1300,21 @@ export function createProgram(): Command {
 			timezone?: string;
 			header?: string[];
 			timeout?: string;
+			method?: string;
+			body?: string;
+			data?: string;
+			expectStatus?: string;
 			expectBodyPrefix?: string;
 			ifNotExists?: boolean;
 			disabled?: boolean;
 		};
 		try {
 			const { ConfigError } = await import('./config.js');
-			const { isValidCron, isValidTimeZone } = await import('./cron.js');
-			const { parseHeaderFlags } = await import('./client.js');
-			if (!isValidCron(local.cron)) throw new ConfigError(`Invalid cron expression: ${local.cron}`);
+			const { cronValidationError, isValidTimeZone } = await import('./cron.js');
+			const { parseExpectStatusFlag, parseHeaderFlags, parseHttpBodyFlag, parseHttpMethodFlag } =
+				await import('./client.js');
+			const cronError = cronValidationError(local.cron);
+			if (cronError) throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
 			const timezone = local.timezone ?? 'UTC';
 			if (!isValidTimeZone(timezone)) throw new ConfigError(`Unknown timezone: ${timezone}`);
 			let url: URL;
@@ -1312,6 +1328,15 @@ export function createProgram(): Command {
 			if (Object.keys(headers).length > 0 && url.protocol !== 'https:') {
 				throw new ConfigError('Jobs with headers require an https:// URL (header values may be secrets).');
 			}
+			const method = parseHttpMethodFlag(local.method) ?? 'GET';
+			const body = parseHttpBodyFlag(local.body ?? local.data);
+			if (body !== undefined && body !== '' && (method === 'GET' || method === 'HEAD')) {
+				throw new ConfigError('GET and HEAD requests cannot have a body — use --method POST, PUT, PATCH or DELETE.');
+			}
+			if (body !== undefined && body !== '' && url.protocol !== 'https:') {
+				throw new ConfigError('Jobs with a request body require an https:// URL (bodies may be secrets).');
+			}
+			const expectedStatus = parseExpectStatusFlag(local.expectStatus);
 			let timeoutSeconds: number | undefined;
 			if (local.timeout !== undefined) {
 				timeoutSeconds = Number(local.timeout);
@@ -1327,6 +1352,9 @@ export function createProgram(): Command {
 				timezone,
 				headers,
 				...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+				method,
+				...(body !== undefined ? { body } : {}),
+				...(expectedStatus !== undefined ? { expectedStatus } : {}),
 				...(local.expectBodyPrefix !== undefined ? { expectBodyPrefix: local.expectBodyPrefix } : {}),
 				ifNotExists: local.ifNotExists === true,
 				enabled: local.disabled !== true
@@ -1336,8 +1364,14 @@ export function createProgram(): Command {
 			} else if (!opts.quiet) {
 				const headerNote =
 					Object.keys(headers).length > 0 ? ` headers:[${Object.keys(headers).join(',')}]` : '';
+				// Server reads redact the body; only ever report that one is set.
+				const bodyNote = job.bodySet || job.body ? ' body:set' : '';
+				const expectStatusNote =
+					job.expectedStatus !== null && job.expectedStatus !== undefined
+						? ` expect-status:${job.expectedStatus}`
+						: '';
 				process.stdout.write(
-					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote} id ${job.id}\n`
+					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${job.method ?? method} ${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote}${bodyNote}${expectStatusNote} id ${job.id}\n`
 				);
 			}
 		} catch (e) {

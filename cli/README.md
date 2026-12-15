@@ -54,7 +54,7 @@ leave the machine — only the references are synced.
 | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `quartu init [--server <url> --token <t> --name <n>] [--from task-scheduler\|crontab] [--force] [--out <path>]` | Write machine config, print a doctor summary; `--from task-scheduler` (Windows) or `--from crontab` (Linux/macOS) also scans. Interactive prompts only on a TTY when flags are missing; non-TTY requires the flags.                                          |
 | `quartu doctor`                                                                                        | One-screen verdict: Node version, config validity, native-scheduler reachability (`schtasks` on Windows, `crontab` on Linux/macOS — "no crontab yet" counts as reachable), server reachable with token (`GET /api/v1/me`), last sync.                                                                           |
-| `quartu scan [--dry-run]`                                                                              | List **opt-in** native-scheduler entries (read-only): on Windows only tasks under the `\Quartu\` folder; on Linux/macOS only user-crontab lines ending with the marker `# quartu:<segment>` — create one manually there or via `install`; everything else on the machine is ignored. Windows trigger→cron mapping is best-effort (daily/weekly/monthly map; other triggers import as non-cron with the native schedule preserved verbatim). On POSIX the 5-field schedule is native cron, so it is kept verbatim when it is in Quartu's numeric dialect; `@macros`/named fields import as non-cron with the schedule preserved verbatim. A commented-out managed crontab line imports as disabled. |
+| `quartu scan [--dry-run]`                                                                              | List **opt-in** native-scheduler entries (read-only): on Windows only tasks under the `\Quartu\` folder; on Linux/macOS only user-crontab lines ending with the marker `# quartu:<segment>` — create one manually there or via `install`; everything else on the machine is ignored. Windows trigger→cron mapping is best-effort (daily/weekly/monthly map; other triggers import as non-cron with the native schedule preserved verbatim). On POSIX the 5-field schedule is native cron, so it is kept verbatim whenever it is valid Quartu cron (extended dialect incl. names); `@reboot`/unknown macros import as non-cron with the schedule preserved verbatim. A commented-out managed crontab line imports as disabled. |
 | `quartu sync [--dry-run]`                                                                              | Heartbeat, then push the snapshot via `POST /api/v1/sync`: opt-in native entries (`\Quartu\` tasks / `quartu:<segment>` crontab lines) plus jobs defined in a project `.quartu.json` (unless an installed wrapper already covers them). **Metadata-only**: name, schedule, enabled, timezone, next/last status — never the command itself (only its SHA-256 fingerprint, so the registry can show "changed" without seeing paths/args/secrets) and never `cwd`. `--dry-run` shows added/changed/removed vs the last snapshot without calling the server. Saves local state on success (plaintext commands stay in local `state.json` only, so `run` still works offline). |
 | `quartu import-cloudflare [paths...] [--dry-run]`                                                      | Scan paths (default cwd, recursively) for `wrangler.toml`/`wrangler.json`/`wrangler.jsonc` and sync their Cron Triggers via `POST /api/v1/cloud/sync`. `--dry-run` lists jobs without calling the server.                |
 | `quartu list [--local\|--cloud\|--http] [--offline]`                                                  | Registry jobs from the server (web `/local` + `/cloud` views; `--cloud` = cloud + HTTP). Falls back to the local view (project jobs + last sync snapshot) when no config / server unreachable (except `--cloud`/`--http`); `--offline` forces the local view. Works offline. |
@@ -63,7 +63,7 @@ leave the machine — only the references are synced.
 | `quartu show <id>`                                                                                     | One job like the web job page: schedule + timezone, command (fingerprint for local) or URL, next-run preview, recent run history. Resolves by server id, nativeId, or name; offline fallback shows the local definition. |
 | `quartu runs [--job <ref>] [--limit <n>]`                                                              | Recent run history from the registry (web `/runs`), newest first.                                                                                                                                                    |
 | `quartu add <id> --cron "<expr>" --cmd "<cmd>" [--name <label>] [--cwd <path>] [--env K=V...] [--install] [--sync] [--force] [--out <path>]` | Add/replace a **local** job in `.quartu.json` (walked up from cwd, else `./.quartu.json`) — no hand-editing JSON. `--install` also creates the native Quartu entry (`\Quartu\<id>` task on Windows; a `# quartu:<segment>` crontab line on Linux/macOS); `--sync` also pushes to the registry. Duplicate ids need `--force`. |
-| `quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--header "Name: value"...] [--timeout <seconds>] [--expect-body-prefix <text>] [--if-not-exists] [--disabled]` | Create/**upsert-by-name** an **HTTP (web) cron job** in the registry — the CLI twin of the web `/cloud` form, same validation. Re-running updates the same job (id stable) instead of duplicating, unless `--if-not-exists` leaves it untouched. The `quartu-cron` Worker fires it every minute. Alias: `create-http`. See [HTTP cron jobs](#http-web-cron-jobs). |
+| `quartu add-http <name> --url <url> --cron "<expr>" [--timezone <tz>] [--method <GET\|POST\|PUT\|PATCH\|DELETE\|HEAD>] [--body <text>\|--data <text>] [--expect-status <code>] [--header "Name: value"...] [--timeout <seconds>] [--expect-body-prefix <text>] [--if-not-exists] [--disabled]` | Create/**upsert-by-name** an **HTTP (web) cron job** in the registry — the CLI twin of the web `/cloud` form, same validation. Re-running updates the same job (id stable) instead of duplicating, unless `--if-not-exists` leaves it untouched. The `quartu-cron` Worker fires it every minute. Alias: `create-http`. See [HTTP cron jobs](#http-web-cron-jobs). |
 | `quartu enable <id>` / `quartu disable <id>`                                                           | Toggle a registry job (web job-page toggle). For local jobs this is the registry flag only — the native entry is changed by `install`/`uninstall`, exactly like the web.                                                   |
 | `quartu delete <id> [--uninstall] [--force] [--dry-run]` (alias `rm`)                                  | Delete a job: local project jobs are removed from `.quartu.json` (`--uninstall` also deletes the Quartu-managed native entry; next `sync` prunes the row); HTTP/manual registry jobs are deleted server-side. Imported local rows need `--force` (they would otherwise reappear on sync). |
 | `quartu run <id> [--timeout <ms>] [--trigger manual\|scheduled]`                                      | Execute a job (by nativeId or project id) locally, capture stdout/stderr (capture capped at ~256KB/stream in memory) and show it **locally only**; report just exit code + timing via `POST /api/v1/runs` — output is never uploaded or stored server-side. Default timeout 10 minutes; on timeout the whole process tree is killed (cmd tree on Windows, `/bin/sh` process group — SIGTERM then SIGKILL — on Linux/macOS). `install` passes `--trigger scheduled`. |
@@ -71,20 +71,51 @@ leave the machine — only the references are synced.
 | `quartu uninstall <id> [--dry-run]`                                                                    | Delete only the Quartu-managed entry created by `install` (`\Quartu\<id>` on Windows; the crontab line whose trailing marker is exactly `# quartu:<segment>` on Linux/macOS). It **never** touches foreign entries (e.g. `\Microsoft\...` tasks or untagged crontab lines) — sanitization/marker matching cannot escape the namespace. |
 | `quartu prune [--dry-run]`                                                                             | Remove stale entries — snapshot jobs no longer present in the native scheduler — from the local snapshot only. (Server-side prune happens via the next `sync` diff.)                                                   |
 
+## Cron expressions
+
+Both the web app/Worker (`src/lib/cron.ts`) and this CLI (`cli/src/cron.ts`) accept the same
+extended 5-field dialect — `minute hour day-of-month month day-of-week` — validated identically
+on `add`/`add-http`, the web `/cloud` form and `POST /api/v1/http/jobs`, with an error that says
+*why* an expression was rejected:
+
+| Feature | Forms | Notes |
+|---|---|---|
+| Base | `*`, `*/5`, `9`, `9/15` (= 9..max/step), `1-5`, `1-10/2`, `1,15` | Lists, ranges and steps as usual |
+| Names | `JAN`–`DEC` (month), `SUN`–`SAT` (day-of-week) | Three letters, case-insensitive, anywhere a number is allowed (values, ranges, lists, steps; name/number ranges may mix, e.g. `1-FRI`). Day-of-week 0 and 7 are both Sunday. Full names (`JANUARY`, `MONDAY`) are rejected |
+| Aliases | `@yearly`/`@annually` → `0 0 1 1 *`, `@monthly` → `0 0 1 * *`, `@weekly` → `0 0 * * 0`, `@daily`/`@midnight` → `0 0 * * *`, `@hourly` → `0 * * * *` | Whole expression only; `@reboot` and unknown aliases are rejected |
+| `?` | `0 9 ? * MON`, `0 9 15 * ?` | Whole day-of-month/day-of-week field only; means unrestricted (like `*`) |
+| `L` (dom) | `0 9 L * *` | Last day of the month; whole field only |
+| `<day>W` (dom) | `0 9 15W * *`, `0 9 1W * *` | Nearest weekday (Mon–Fri) to that day within the month: Saturday → Friday before (Mon 3rd for the 1st), Sunday → Monday after (Friday before at month-end); a day past month-end (e.g. `31W` in April) clamps to the last day first. Whole field only |
+| `<weekday>L` (dow) | `0 9 * * 5L`, `0 9 * * FRIL` | Last such weekday of the month; whole field only (bare `L` in day-of-week is rejected — use e.g. `6L`) |
+| `<weekday>#<n>` (dow) | `0 9 * * 5#3`, `0 9 * * FRI#3` | n-th such weekday of the month, n = 1–5; months without an n-th occurrence are skipped. Whole field only |
+
+Day-of-month/day-of-week keep standard Vixie **OR semantics** when both are restricted; `*`
+and `?` are unrestricted and every other form (including the L/W/# specials) is restricted — so
+`0 9 L * 5` fires on the last day of the month *or* on Fridays, while `0 9 ? * 5#3` fires only on
+the third Friday.
+
+**Explicitly not supported** (rejected with a specific error, never silently reinterpreted):
+6/7-field expressions with seconds and/or a year field — execution granularity is 1 minute
+everywhere (cron Worker trigger, native schedulers), so second-level schedules cannot be
+honoured honestly; `L-<n>` offsets and `LW`; combining L/W/#/`?` into lists, ranges or steps;
+names in the minute/hour/day-of-month fields.
+
 ## Install schedules (cron subset)
 
 `install` resolves the job from project `.quartu.json` first, then the last-sync snapshot;
-`--cron` overrides its expression.
+`--cron` overrides its expression. The expression is normalised first (aliases expanded,
+JAN–DEC/SUN–SAT names → numbers, `?` → `*`), so `@weekly`, `MON` and `?` forms install or
+refuse exactly like their numeric equivalents (`MON-FRI` refuses exactly like `1-5` on Windows;
+L/W/# specials refuse on both backends — they have no equivalent in either native subset).
 
-**Linux/macOS (`crontab`):** the user crontab speaks 5-field cron natively, so there is no
-translation subset — any expression in Quartu's numeric dialect (wildcard, step, value, range,
-range/step, comma lists, in all five fields) is installed verbatim as
+**Linux/macOS (`crontab`):** the user crontab speaks 5-field cron natively, so after normalisation
+there is no further translation subset — the normalised expression is installed verbatim as
 `<cron> <node cli.js -c <config> run <id> --trigger scheduled> # quartu:<segment>`.
-Named fields (`MON`, `JAN`), `@macros`, 6-field expressions, and out-of-range values are refused
-with exit 2. Cron runs with a minimal environment, so the line invokes node + the built `cli.js`
-by absolute path (conceptually `quartu run <id> --trigger scheduled`) rather than relying on
-`PATH`. To create an entry by hand instead, append ` # quartu:<segment>` to your own cron line and
-run `quartu sync`; comment the line out (`# …`) to disable it. Rewriting the crontab preserves
+L/W/# specials (no Vixie-cron equivalent), `@reboot`, 6-field expressions, and out-of-range values
+are refused with exit 2. Cron runs with a minimal environment, so the line invokes node + the built
+`cli.js` by absolute path (conceptually `quartu run <id> --trigger scheduled`) rather than relying
+on `PATH`. To create an entry by hand instead, append ` # quartu:<segment>` to your own cron line
+and run `quartu sync`; comment the line out (`# …`) to disable it. Rewriting the crontab preserves
 every untagged line verbatim.
 
 **Windows (`schtasks`):** only this 5-field subset maps to `schtasks`:
@@ -98,7 +129,7 @@ every untagged line verbatim.
 | `M H D * *` (numeric day-of-month list) | `/sc MONTHLY /d D,… /st HH:MM` |
 
 Anything else — ranges, steps in hour/dom/dow, a restricted month field, dom **and** dow both
-restricted, or day/month names — is refused with exit 2 on Windows. Create such a task natively if needed,
+restricted, or L/W/# specials — is refused with exit 2. Create such a task natively if needed,
 then run `quartu sync` to import it. `--dry-run` prints the exact `schtasks` command (or, on
 Linux/macOS, the exact crontab line) without running it. `--name <label>` overrides the entry
 segment (`\Quartu\<label>` / `# quartu:<label>`; default: the job id, sanitized, with a warning
@@ -106,8 +137,10 @@ on stderr if sanitization changed it); uninstall by that segment.
 
 ## HTTP (web) cron jobs
 
-`quartu add-http` registers a job the `quartu-cron` Worker GETs on schedule (2xx/3xx = success, unless a body prefix is set). It is an **upsert by name**: scripted setup sequences can re-run safely — the same-named manual HTTP job is updated in place; `--if-not-exists` returns the existing job untouched instead. `--disabled` creates it disabled so you can verify, then `quartu enable <name>`.
+`quartu add-http` registers a job the `quartu-cron` Worker fires on schedule. By default it is a plain GET with no body and 2xx/3xx = success (unless a body prefix is set) — exactly as before. It is an **upsert by name**: scripted setup sequences can re-run safely — the same-named manual HTTP job is updated in place; `--if-not-exists` returns the existing job untouched instead. `--disabled` creates it disabled so you can verify, then `quartu enable <name>`.
 
+- **Method & body:** `--method <GET|POST|PUT|PATCH|DELETE|HEAD>` (default GET) plus `--body <text>` (alias `--data`) for a request body sent as-is, max 16 KiB; GET/HEAD cannot carry a body. Set `Content-Type` with `--header` (e.g. `--header "Content-Type: application/json"`). Body text is `${QUARTU_*}`-expanded locally like header values, sent over TLS and stored in D1 — the Worker needs it to fire — but API/web/CLI reads always redact it (`•••`); `show` reports only `Body: set`. Body-bearing jobs require an `https://` URL. Arbitrary shell/container execution in the cloud remains a non-goal by platform design: Cloudflare Workers cannot run local commands, so cloud jobs stay HTTP-only.
+- **Expected status:** `--expect-status <code>` (100–599) makes success require that exact status instead of the default 2xx/3xx rule.
 - **Headers:** repeatable `--header "Name: value"` (or `Name=value`). Values are `${QUARTU_*}`-expanded locally from your environment, so `--header "X-Cron-Secret:${QUARTU_CRON_SECRET}"` keeps the secret out of shell history. Expanded values are sent over TLS and stored in D1 — the Worker needs them to fire — but API/web/CLI reads always redact them (`•••`); `show` lists header names only. Header-bearing jobs require an `https://` URL.
 - **Timeout:** `--timeout <seconds>` (1–300, default 60) sets the per-run fetch timeout for slow endpoints.
 - **Body-aware success:** `--expect-body-prefix "<text>"` makes a run fail unless the trimmed response body starts with that text — useful when an endpoint returns 200-progress text but only signals completion with specific wording.
@@ -119,9 +152,10 @@ export QUARTU_CRON_SECRET=…   # never put the literal in a script committed to
 quartu add-http pp-api    --url https://prempredict.vercel.app/load/api --cron "0 * * * *" --timezone UTC --header "X-Cron-Secret:${QUARTU_CRON_SECRET}" --timeout 60
 quartu add-http pp-teams  --url https://prempredict.vercel.app/load/table/teams --cron "1 * * * *" --timezone UTC --header "X-Cron-Secret:${QUARTU_CRON_SECRET}" --timeout 60
 quartu add-http pp-scores --url https://example.com/scores --cron "5,35 * * * *" --timezone UTC --header "Authorization:Bearer ${QUARTU_CRON_SECRET}" --timeout 120 --expect-body-prefix "Leaderboard cycle complete."
+quartu add-http hook-receiver --url https://example.com/hooks/daily --cron "10 2 * * *" --method POST --header "Content-Type: application/json" --header "X-Cron-Secret:${QUARTU_CRON_SECRET}" --body '{"event":"daily"}' --expect-status 201
 ```
 
-Note: `--header` expansion happens on **this** machine before the request; the server stores the expanded value. Treat the Quartu D1 (and machine tokens) accordingly.
+Note: `--header`/`--body` expansion happens on **this** machine before the request; the server stores the expanded values. Treat the Quartu D1 (and machine tokens) accordingly — both are redacted on reads but present in D1.
 
 ## Cloudflare crons
 
