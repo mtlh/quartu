@@ -8,6 +8,7 @@ import {
 	parseHttpBodyFlag,
 	parseHttpMethodFlag,
 	QuartuClient,
+	sparkline,
 	type RegistryJob
 } from '../src/client.js';
 import { isValidCron, isValidTimeZone } from '../src/cron.js';
@@ -289,5 +290,53 @@ describe('project job add/remove', () => {
 		expect(removeProjectJob(file, 'missing')).toBeNull();
 		const cfg = parseProjectConfig(JSON.parse(readFileSync(file, 'utf8')) as unknown);
 		expect(cfg.jobs.map((j) => j.id)).toEqual(['b']);
+	});
+});
+
+describe('run series + sparkline (graph trends)', () => {
+	it('sparkline scales values, honours fixed min/max, and marks nulls', () => {
+		expect(sparkline([0, 5, 10], { min: 0, max: 10 })).toBe('▁▅█');
+		expect(sparkline([null, 0.5, 1], { min: 0, max: 1 })).toBe('·▅█');
+		expect(sparkline([7, 7])).toBe('▁▁');
+		expect(sparkline([])).toBe('');
+		expect(sparkline([undefined, null])).toBe('··');
+	});
+
+	it('getRunSeries hits /api/v1/stats with jobId/days/bucket and unwraps series', async () => {
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const series = {
+			bucket: 'day',
+			windowDays: 30,
+			buckets: [
+				{
+					bucketStart: '2026-12-14T00:00:00.000Z',
+					runCount: 2,
+					successCount: 1,
+					failureCount: 1,
+					successRate: 0.5,
+					avgDurationMs: 1200,
+					maxDurationMs: 2000
+				}
+			]
+		};
+		const client = new QuartuClient({
+			serverUrl: 'https://q.example.com',
+			token: 'qt_x',
+			fetchFn: fakeFetch(calls, { windowDays: 30, overview: {}, perJob: {}, series }) as unknown as typeof fetch
+		});
+		const res = await client.getRunSeries({ jobId: 'j1', days: 30, bucket: 'day' });
+		expect(res.buckets[0]?.avgDurationMs).toBe(1200);
+		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/stats?days=30&jobId=j1&bucket=day');
+	});
+
+	it('getRunSeries falls back to an empty series on older servers', async () => {
+		const calls: { url: string; init?: RequestInit }[] = [];
+		const client = new QuartuClient({
+			serverUrl: 'https://q.example.com',
+			token: 'qt_x',
+			fetchFn: fakeFetch(calls, { windowDays: 7, overview: {}, perJob: {} }) as unknown as typeof fetch
+		});
+		const res = await client.getRunSeries({ days: 7, bucket: 'hour' });
+		expect(res).toEqual({ bucket: 'hour', windowDays: 7, buckets: [] });
 	});
 });

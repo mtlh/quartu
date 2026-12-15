@@ -8,7 +8,7 @@ import pc from 'picocolors';
 // scripts/cli-bench.mjs). Error helpers below duck-type on `name`
 // (ConfigError/QuartuApiError) instead of instanceof.
 import { CLI_VERSION } from './version.js';
-import type { QuartuClient, RegistryJob } from './client.js';
+import type { QuartuClient, RegistryJob, RegistryRunSeries } from './client.js';
 import type { ProjectJob } from './config.js';
 import type { StateDiff, StateJobSnapshot } from './state.js';
 
@@ -273,6 +273,21 @@ function fmtDate(d: string | null): string {
 function jobStatus(j: RegistryJob): string {
 	if (!j.enabled) return 'disabled';
 	return j.lastStatus ?? 'unknown';
+}
+
+/** Sparkline trend lines for a series (duration = avg per bucket, success = rate per bucket). */
+function seriesTrendLines(
+	series: RegistryRunSeries | undefined,
+	spark: (values: Array<number | null | undefined>, opts?: { min?: number; max?: number }) => string
+): string[] {
+	if (!series || series.buckets.length === 0) return [];
+	const label = series.bucket === 'hour' ? 'hourly' : 'daily';
+	const duration = spark(series.buckets.map((b) => b.avgDurationMs));
+	const success = spark(series.buckets.map((b) => b.successRate), { min: 0, max: 1 });
+	return [
+		`${label} duration trend: ${duration}`,
+		`${label} success trend:  ${success}`
+	];
 }
 
 function formatRegistryJob(j: RegistryJob): string {
@@ -934,7 +949,7 @@ export function createProgram(): Command {
 				}
 				return;
 			}
-			const { QuartuClient } = await import('./client.js');
+			const { QuartuClient, sparkline } = await import('./client.js');
 			const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
 			const [{ jobs }, { machines }, stats] = await Promise.all([
 				client.listJobs(),
@@ -961,6 +976,9 @@ export function createProgram(): Command {
 					const rate = o.successRate === null ? '—' : `${Math.round(o.successRate * 100)}%`;
 					const avg = o.avgDurationMs === null ? '—' : `${(o.avgDurationMs / 1000).toFixed(1)}s avg`;
 					process.stdout.write(`Runs (last ${o.windowDays} days): ${o.runCount} · ${rate} success · ${avg}\n`);
+					for (const line of seriesTrendLines(stats.series, sparkline)) {
+						process.stdout.write(`${line}\n`);
+					}
 				}
 				if (failed.length > 0) {
 					process.stdout.write('\nNeeds attention:\n');
@@ -1018,7 +1036,7 @@ export function createProgram(): Command {
 			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
 				await import('./config.js');
 			const { defaultStatePath, loadState } = await import('./state.js');
-			const { QuartuClient } = await import('./client.js');
+			const { QuartuClient, sparkline } = await import('./client.js');
 			const config = tryLoadMachineConfig(opts.config);
 			if (config) {
 				const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
@@ -1057,6 +1075,9 @@ export function createProgram(): Command {
 						const avg = s.avgDurationMs === null ? '—' : `${(s.avgDurationMs / 1000).toFixed(1)}s`;
 						const max = s.maxDurationMs === null ? '—' : `${(s.maxDurationMs / 1000).toFixed(1)}s`;
 						process.stdout.write(`  Runs (last ${s.windowDays} days): ${s.runCount} · ${rate} success · avg ${avg} · max ${max}\n`);
+					}
+					for (const line of seriesTrendLines(detail.series, sparkline)) {
+						process.stdout.write(`  ${line}\n`);
 					}
 					process.stdout.write(`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`);
 					if (detail.previews.length > 0) {

@@ -196,3 +196,36 @@ export const demoRuns: Run[] = [
 		durationMs: 16 * 60_000
 	}
 ];
+
+// Two weeks of deterministic daily history so the run-history graphs have a
+// visible trend in demo mode (response times drifting up, occasional failure).
+for (let i = 0; i < 14; i++) {
+	const httpDurationMs = 700 + ((i * 137) % 900);
+	const httpStartMins = -((13 - i) * 1440 + 45);
+	demoRuns.push({
+		id: `demo-run-http-${i}`,
+		jobId: 'demo-5',
+		jobName: 'status-ping-example',
+		startedAt: iso(httpStartMins),
+		finishedAt: iso(httpStartMins + httpDurationMs / 60_000),
+		exitCode: i === 9 ? 1 : 0,
+		trigger: 'scheduled',
+		stdout: '',
+		stderr: '',
+		durationMs: httpDurationMs
+	});
+	const backupDurationMs = (10 + ((i * 3) % 11)) * 60_000;
+	const backupStartMins = -((13 - i) * 1440 + 180);
+	demoRuns.push({
+		id: `demo-run-backup-${i}`,
+		jobId: 'demo-1',
+		jobName: 'nightly-backup',
+		startedAt: iso(backupStartMins),
+		finishedAt: iso(backupStartMins + backupDurationMs / 60_000),
+		exitCode: i === 5 ? 1 : 0,
+		trigger: 'scheduled',
+		stdout: '',
+		stderr: '',
+		durationMs: backupDurationMs
+	});
+}

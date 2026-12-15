@@ -1,12 +1,14 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
-import { getDb, getRunStats, listJobRunStats, verifyToken } from '#lib/server/db';
+import { getDb, getRunSeries, getRunStats, listJobRunStats, verifyToken } from '#lib/server/db';
+import type { SeriesBucketSize } from '#lib/run-series';
 
 /**
- * Run statistics over a trailing window (default 30 days; ?days=, ?jobId=).
- * This JSON endpoint is the documented stats interface — no metrics exporter
- * (Prometheus/OTel) is built, by design, at personal-tool scale.
+ * Run statistics over a trailing window (default 30 days; ?days=, ?jobId=,
+ * ?bucket=hour|day) plus the gap-filled time series behind the per-cron
+ * graphs. This JSON endpoint is the documented stats interface — no metrics
+ * exporter (Prometheus/OTel) is built, by design, at personal-tool scale.
  */
 export const GET: RequestHandler = async ({ request, url }) => {
 	const token = bearerToken(request);
@@ -17,9 +19,13 @@ export const GET: RequestHandler = async ({ request, url }) => {
 	const daysRaw = Number(url.searchParams.get('days') ?? '');
 	const days = Number.isFinite(daysRaw) && daysRaw > 0 ? daysRaw : undefined;
 	const jobId = url.searchParams.get('jobId') ?? undefined;
+	const bucketRaw = url.searchParams.get('bucket');
+	const bucket: SeriesBucketSize | undefined =
+		bucketRaw === 'hour' || bucketRaw === 'day' ? bucketRaw : undefined;
 	const overview = await getRunStats(db, { days });
 	const perJob = jobId
 		? { [jobId]: await getRunStats(db, { jobId, days }) }
 		: await listJobRunStats(db, days);
-	return json({ windowDays: overview.windowDays, overview, perJob });
+	const series = await getRunSeries(db, { jobId, days, bucket });
+	return json({ windowDays: overview.windowDays, overview, perJob, series });
 };
