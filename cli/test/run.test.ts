@@ -54,7 +54,14 @@ describe('BoundedCapture', () => {
 });
 
 describe('executeRun capture bound', () => {
-	it('bounds memory/report size for a >300KB-output job', async () => {
+	// executeRun spawns the command string via a shell on Windows only
+	// (Quartu local jobs are Windows v1); on POSIX the `node "<script>"`
+	// command line has no shell to parse it, so this end-to-end capture
+	// test only runs where the product runs. BoundedCapture unit tests
+	// above cover the logic platform-independently.
+	it.skipIf(process.platform !== 'win32')(
+		'bounds memory/report size for a >300KB-output job',
+		async () => {
 		const script = join(tmpdir(), `quartu-run-cap-${process.pid}.js`);
 		writeFileSync(
 			script,
