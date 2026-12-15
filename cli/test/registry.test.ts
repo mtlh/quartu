@@ -2,7 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseHeaderFlags, QuartuClient, type RegistryJob } from '../src/client.js';
+import {
+	parseExpectStatusFlag,
+	parseHeaderFlags,
+	parseHttpBodyFlag,
+	parseHttpMethodFlag,
+	QuartuClient,
+	type RegistryJob
+} from '../src/client.js';
 import { isValidCron, isValidTimeZone } from '../src/cron.js';
 import { parseProjectConfig, removeProjectJob, upsertProjectJob } from '../src/config.js';
 
@@ -33,6 +40,10 @@ const job = {
 	headers: { 'X-Cron-Secret': '•••' },
 	timeoutMs: 60000,
 	expectBodyPrefix: null,
+	method: 'POST',
+	body: '•••',
+	bodySet: true,
+	expectedStatus: 201,
 	cwd: null,
 	nativeSchedule: null,
 	enabled: true,
@@ -74,6 +85,9 @@ describe('registry client (web parity)', () => {
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
 			expectBodyPrefix: 'ok',
+			method: 'POST',
+			body: '{"hello":"world"}',
+			expectedStatus: 201,
 			ifNotExists: true
 		});
 		expect(created.created).toBe(true);
@@ -84,10 +98,18 @@ describe('registry client (web parity)', () => {
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
 			expectBodyPrefix: 'ok',
+			method: 'POST',
+			body: '{"hello":"world"}',
+			expectedStatus: 201,
 			ifNotExists: true
 		});
 		// Server responses never carry real header values back.
 		expect(created.job.headers['X-Cron-Secret']).toBe('•••');
+		// Nor the real request body — reads carry only the redacted marker + set flag.
+		expect(created.job.body).toBe('•••');
+		expect(created.job.bodySet).toBe(true);
+		expect(created.job.method).toBe('POST');
+		expect(created.job.expectedStatus).toBe(201);
 
 		await client.patchJob('j1', { enabled: false });
 		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
@@ -137,6 +159,35 @@ describe('parseHeaderFlags', () => {
 
 	it('rejects entries without a separator', () => {
 		expect(() => parseHeaderFlags(['NoSeparator'], {})).toThrow(/expected "Name: value"/);
+	});
+});
+
+describe('add-http method/body/expect-status flag parsing', () => {
+	it('parseHttpMethodFlag uppercases, defaults to undefined, rejects unknown methods', () => {
+		expect(parseHttpMethodFlag(undefined)).toBeUndefined();
+		expect(parseHttpMethodFlag('post')).toBe('POST');
+		expect(parseHttpMethodFlag(' HEAD ')).toBe('HEAD');
+		for (const bad of ['FETCH', 'OPTIONS', '', 'GETS']) {
+			expect(() => parseHttpMethodFlag(bad), bad).toThrow(/--method/);
+		}
+	});
+
+	it('parseExpectStatusFlag accepts 100–599 only', () => {
+		expect(parseExpectStatusFlag(undefined)).toBeUndefined();
+		expect(parseExpectStatusFlag('201')).toBe(201);
+		expect(parseExpectStatusFlag(' 404 ')).toBe(404);
+		for (const bad of ['99', '600', 'abc', '200.5', '']) {
+			expect(() => parseExpectStatusFlag(bad), bad).toThrow(/--expect-status/);
+		}
+	});
+
+	it('parseHttpBodyFlag env-expands ${QUARTU_*} only', () => {
+		const env = { QUARTU_TOKEN: 's3cret', OTHER: 'nope' };
+		expect(parseHttpBodyFlag(undefined, env)).toBeUndefined();
+		expect(parseHttpBodyFlag('{"t":"${QUARTU_TOKEN}","o":"${OTHER}"}', env)).toBe(
+			'{"t":"s3cret","o":"${OTHER}"}'
+		);
+		expect(parseHttpBodyFlag('plain', env)).toBe('plain');
 	});
 });
 

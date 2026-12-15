@@ -32,6 +32,11 @@ export interface ExportJob {
 	timeoutMs?: number;
 	timeoutSeconds?: number;
 	expectBodyPrefix?: string | null;
+	/** HTTP method (not a secret). The request BODY is never exported — see bodySet. */
+	method?: string;
+	expectedStatus?: number | null;
+	/** Whether the job carries a (secret, never-exported) request body. */
+	bodySet?: boolean;
 	/** Header names only. A stray `headers` object on parse is reduced to names. */
 	headerNames?: string[];
 	headers?: Record<string, string>;
@@ -95,6 +100,11 @@ function toExportJob(raw: unknown, index: number): ExportJob {
 	}
 	if (typeof raw['timeoutMs'] === 'number') job.timeoutMs = raw['timeoutMs'] as number;
 	if (typeof raw['timeoutSeconds'] === 'number') job.timeoutSeconds = raw['timeoutSeconds'] as number;
+	if (typeof raw['method'] === 'string') job.method = raw['method'] as string;
+	if (typeof raw['expectedStatus'] === 'number') job.expectedStatus = raw['expectedStatus'] as number;
+	if (raw['bodySet'] === true) job.bodySet = true;
+	// A `body` field in a hand-edited export is dropped here (never parsed,
+	// never serialised, never sent) — bodies are re-supplied on import.
 	return job;
 }
 
@@ -207,7 +217,9 @@ export function planImport(data: RegistryExportFile): ImportPlan {
 			enabled: job.enabled !== false,
 			...(typeof job.timeoutMs === 'number' ? { timeoutMs: job.timeoutMs } : {}),
 			...(typeof job.timeoutSeconds === 'number' ? { timeoutSeconds: job.timeoutSeconds } : {}),
-			...(job.expectBodyPrefix !== undefined ? { expectBodyPrefix: job.expectBodyPrefix } : {})
+			...(job.expectBodyPrefix !== undefined ? { expectBodyPrefix: job.expectBodyPrefix } : {}),
+			...(job.method ? { method: job.method } : {}),
+			...(typeof job.expectedStatus === 'number' ? { expectedStatus: job.expectedStatus } : {})
 		});
 	}
 	return { httpJobs, skipped };
@@ -222,7 +234,7 @@ export interface ImportResult {
 	created: string[];
 	updated: string[];
 	skipped: SkippedExportJob[];
-	/** HTTP jobs whose export carried header names — values must be re-supplied. */
+	/** HTTP jobs whose export carried header names and/or a body — secrets must be re-supplied. */
 	headerNamesOnly: string[];
 }
 
@@ -234,7 +246,8 @@ export async function importExport(client: ImportClient, data: RegistryExportFil
 	const headerNamesOnly: string[] = [];
 	const byName = new Map(data.jobs.map((j) => [j.name, j]));
 	for (const input of plan.httpJobs) {
-		if ((byName.get(input.name)?.headerNames?.length ?? 0) > 0) headerNamesOnly.push(input.name);
+		const src = byName.get(input.name);
+		if ((src?.headerNames?.length ?? 0) > 0 || src?.bodySet === true) headerNamesOnly.push(input.name);
 		const res = await client.createHttpJob(input);
 		(res.created ? created : updated).push(res.job.name);
 	}

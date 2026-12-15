@@ -39,6 +39,44 @@ export function parseHeaderFlags(
 	return headers;
 }
 
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+/** Validate a --method flag (case-insensitive); undefined stays undefined (server default GET). */
+export function parseHttpMethodFlag(raw: string | undefined): HttpMethod | undefined {
+	if (raw === undefined) return undefined;
+	const method = raw.trim().toUpperCase();
+	if (!(HTTP_METHODS as readonly string[]).includes(method)) {
+		throw new ConfigError(
+			`Invalid --method "${raw}" (expected one of ${HTTP_METHODS.join(', ')})`
+		);
+	}
+	return method as HttpMethod;
+}
+
+/** Validate a --expect-status flag; undefined stays undefined (server default: 2xx/3xx rule). */
+export function parseExpectStatusFlag(raw: string | undefined): number | undefined {
+	if (raw === undefined) return undefined;
+	const trimmed = raw.trim();
+	const value = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+	if (!Number.isInteger(value) || value < 100 || value > 599) {
+		throw new ConfigError(`Invalid --expect-status "${raw}" (expected a status code 100–599)`);
+	}
+	return value;
+}
+
+/**
+ * Resolve a --body/--data flag: ${QUARTU_*} env references expand locally
+ * (same allowlist as --header values); the expanded text is sent to the
+ * server over TLS and stored in D1 — reads always redact it.
+ */
+export function parseHttpBodyFlag(
+	raw: string | undefined,
+	env: Record<string, string | undefined> = process.env
+): string | undefined {
+	return raw === undefined ? undefined : expandEnvVars(raw, env);
+}
+
 export interface MeResponse {
 	ok: boolean;
 	machine: { id: string; name: string } | null;
@@ -141,6 +179,14 @@ export interface RegistryJob {
 	headers: Record<string, string>;
 	timeoutMs: number;
 	expectBodyPrefix: string | null;
+	/** HTTP jobs: request method (default GET). */
+	method: HttpMethod;
+	/** HTTP jobs: request body, ALWAYS redacted server-side ('•••' when set, else null). */
+	body: string | null;
+	/** HTTP jobs: whether a request body is set (body content itself is never shown). */
+	bodySet: boolean;
+	/** HTTP jobs: exact expected response status, or null for the 2xx/3xx rule. */
+	expectedStatus: number | null;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;
@@ -225,6 +271,9 @@ export interface CreateHttpJobInput {
 	timeoutMs?: number;
 	timeoutSeconds?: number;
 	expectBodyPrefix?: string | null;
+	method?: string;
+	body?: string | null;
+	expectedStatus?: number | null;
 	/** Upsert-by-name is the default; leave an existing job untouched instead. */
 	ifNotExists?: boolean;
 }
@@ -244,6 +293,9 @@ export interface PatchJobInput {
 	timeoutMs?: number;
 	timeoutSeconds?: number;
 	expectBodyPrefix?: string | null;
+	method?: string;
+	body?: string | null;
+	expectedStatus?: number | null;
 }
 
 export class QuartuApiError extends Error {

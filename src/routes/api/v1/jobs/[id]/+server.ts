@@ -40,9 +40,9 @@ export const GET: RequestHandler = async ({ request, params }) => {
 
 /**
  * Registry patch (web toggle + HTTP-job edits): {enabled} for any job;
- * {name,url,cronExpr,timezone,headers,timeoutMs|timeoutSeconds,expectBodyPrefix}
- * only for http jobs. See patchJob in db.ts. Header values are write-only:
- * responses always redact them.
+ * {name,url,cronExpr,timezone,headers,timeoutMs|timeoutSeconds,expectBodyPrefix,
+ * method,body,expectedStatus} only for http jobs. See patchJob in db.ts.
+ * Header values and bodies are write-only: responses always redact them.
  */
 export const PATCH: RequestHandler = async ({ request, params }) => {
 	const a = await authed(request);
@@ -60,6 +60,9 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		timeoutMs?: number;
 		timeoutSeconds?: number;
 		expectBodyPrefix?: string | null;
+		method?: string;
+		body?: string | null;
+		expectedStatus?: number | string | null;
 	} = {};
 	if (body.enabled !== undefined) {
 		if (typeof body.enabled !== 'boolean')
@@ -90,6 +93,25 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		if (body.expectBodyPrefix !== null && typeof body.expectBodyPrefix !== 'string')
 			return json({ error: 'expectBodyPrefix must be a string or null' }, { status: 400 });
 		patch.expectBodyPrefix = body.expectBodyPrefix as string | null;
+	}
+	if (body.method !== undefined) {
+		if (typeof body.method !== 'string')
+			return json({ error: 'method must be a string' }, { status: 400 });
+		patch.method = body.method;
+	}
+	if (body.body !== undefined) {
+		if (body.body !== null && typeof body.body !== 'string')
+			return json({ error: 'body must be a string or null' }, { status: 400 });
+		patch.body = body.body as string | null;
+	}
+	if (body.expectedStatus !== undefined) {
+		if (
+			body.expectedStatus !== null &&
+			typeof body.expectedStatus !== 'number' &&
+			typeof body.expectedStatus !== 'string'
+		)
+			return json({ error: 'expectedStatus must be a number or null' }, { status: 400 });
+		patch.expectedStatus = body.expectedStatus as number | string | null;
 	}
 	if (Object.keys(patch).length === 0)
 		return json({ error: 'no editable fields supplied' }, { status: 400 });

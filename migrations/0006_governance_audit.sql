@@ -2,7 +2,8 @@
 -- Rows are secret-free by construction (see recordAudit in src/lib/server/db.ts):
 -- actor kind/ref, action, target type/id, a short summary, and a timestamp.
 -- Header values, request bodies, commands, run output and token material are
--- NEVER written here. Note: if parallel PRs also claim 0005, renumber on merge.
+-- NEVER written here. (Renumbered from 0005 to 0006 when the parallel
+-- HTTP method/body migration claimed 0005 first.)
 CREATE TABLE IF NOT EXISTS audit_events (
   id TEXT PRIMARY KEY,
   actor_kind TEXT NOT NULL CHECK (actor_kind IN ('machine', 'session', 'system')),

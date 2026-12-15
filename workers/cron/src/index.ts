@@ -7,6 +7,12 @@
  *   npx wrangler deploy -c workers/cron/wrangler.jsonc
  */
 import { cronMatches, nextRun, sameWallMinute } from '../../../src/lib/cron.ts';
+import {
+	buildHttpRequestInit,
+	isSuccessfulHttpStatus,
+	normalizeStoredExpectedStatus,
+	normalizeStoredHttpMethod
+} from '../../../src/lib/http-job.ts';
 
 interface Env {
 	DB: D1Database;
@@ -68,7 +74,7 @@ export async function pruneOldRuns(
 		if (changes < RUN_RETENTION_BATCH_SIZE) break;
 	}
 	if (deleted > 0) {
-		// Secret-free system audit row (migration 0005); best-effort so a
+		// Secret-free system audit row (migration 0006); best-effort so a
 		// missing audit table can never break firing due jobs.
 		try {
 			await db
@@ -115,6 +121,10 @@ interface DueJob {
 	headers: string | null;
 	timeout_ms: number | null;
 	expect_body_prefix: string | null;
+	method: string | null;
+	/** Raw request body (may be a secret; never logged). */
+	body: string | null;
+	expected_status: number | null;
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -186,16 +196,28 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 	let stdout = '';
 	let stderr = '';
 	try {
-		const res = await fetch(job.url, {
-			method: 'GET',
-			redirect: 'follow',
-			headers: jobHeaders(job),
-			signal: AbortSignal.timeout(jobTimeoutMs(job))
-		});
-		exitCode = res.status >= 200 && res.status < 400 ? 0 : 1;
-		const body = await readBodyCapped(res, BODY_SNIPPET);
+		const method = normalizeStoredHttpMethod(job.method);
+		const expectedStatus = normalizeStoredExpectedStatus(job.expected_status);
+		const res = await fetch(
+			job.url,
+			buildHttpRequestInit({
+				method,
+				body: job.body,
+				headers: jobHeaders(job),
+				timeoutMs: jobTimeoutMs(job)
+			})
+		);
+		exitCode = isSuccessfulHttpStatus(res.status, expectedStatus) ? 0 : 1;
+		// HEAD responses and 204s have no body to read; skip the capped read
+		// (an expected body-prefix on such a job would then simply not match).
+		const body =
+			method === 'HEAD' || res.status === 204 ? '' : await readBodyCapped(res, BODY_SNIPPET);
 		stdout = `HTTP ${res.status} ${job.url}` + (body ? `\n${body}` : '');
-		if (exitCode !== 0) stderr = `HTTP ${res.status}`;
+		if (exitCode !== 0)
+			stderr =
+				expectedStatus !== null
+					? `HTTP ${res.status} (expected ${expectedStatus})`
+					: `HTTP ${res.status}`;
 		// Body-aware success: an expected prefix distinguishes "progressed"
 		// (200 with progress text) from a batch actually completing.
 		const expected = (job.expect_body_prefix ?? '').trim();
@@ -246,7 +268,7 @@ async function runDue(env: Env): Promise<void> {
 	const now = new Date();
 	now.setUTCSeconds(0, 0);
 	const res = await env.DB.prepare(
-		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix FROM jobs
+		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix, method, body, expected_status FROM jobs
 		 WHERE enabled = 1 AND target = 'http' AND url IS NOT NULL AND cron_expr IS NOT NULL`
 	).all<DueJob>();
 	for (const job of res.results ?? []) {
