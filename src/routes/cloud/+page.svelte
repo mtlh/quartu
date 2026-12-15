@@ -103,7 +103,10 @@
 						required
 					/>
 					<span class="field-help" id="job-cron-help">
-						minute · hour · day of month · month · day of week
+						minute · hour · day of month · month · day of week. JAN–DEC / SUN–SAT names,
+						<code>@daily</code>/<code>@weekly</code> aliases, <code>?</code> (dom/dow), and
+						<code>L</code>/<code>W</code>/<code>#</code> specials supported; seconds/year forms are not
+						(1-minute execution).
 					</span>
 				</label>
 				<label class="field field--tz" for="job-timezone">

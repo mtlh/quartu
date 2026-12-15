@@ -193,12 +193,26 @@ describe('add-http method/body/expect-status flag parsing', () => {
 
 describe('cron validator (CLI parity with server dialect)', () => {
 	it('accepts the web dialect', () => {
-		for (const expr of ['* * * * *', '*/15 * * * *', '0 3 * * *', '0 9 1,15 * 1-5', '30 4 29 2 *']) {
+		for (const expr of [
+			'* * * * *',
+			'*/15 * * * *',
+			'0 3 * * *',
+			'0 9 1,15 * 1-5',
+			'30 4 29 2 *',
+			'0 3 * JAN *',
+			'0 9 * * MON-FRI',
+			'@daily',
+			'@weekly',
+			'0 9 ? * MON',
+			'0 9 L * *',
+			'0 9 15W * *',
+			'0 9 * * 5#3'
+		]) {
 			expect(isValidCron(expr), expr).toBe(true);
 		}
 	});
 
-	it('rejects out-of-range / malformed / named fields', () => {
+	it('rejects out-of-range / malformed / unsupported fields', () => {
 		for (const expr of [
 			'61 * * * *',
 			'* 24 * * *',
@@ -209,7 +223,9 @@ describe('cron validator (CLI parity with server dialect)', () => {
 			'0 3 * * * *',
 			'*/0 * * * *',
 			'5-1 * * * *',
-			'0 3 * JAN *',
+			'0 3 * * * * *',
+			'@reboot',
+			'0 9 L-3 * *',
 			''
 		]) {
 			expect(isValidCron(expr), expr).toBe(false);

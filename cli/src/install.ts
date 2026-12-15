@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { defaultUserConfigPath, type ProjectJob } from './config.js';
+import { normalizeCronExpr } from './cron.js';
 import type { SyncState } from './state.js';
 
 const execFileAsync = promisify(execFile);
@@ -33,17 +34,21 @@ function parseSmallInt(field: string): number | null {
 }
 
 /**
- * Convert a 5-field cron expression to schtasks /create schedule args.
- * Supported subset only:
+ * Convert a cron expression to schtasks /create schedule args.
+ * The expression is first normalised (aliases expanded, JAN–DEC/SUN–SAT
+ * names → numbers, `?` → `*`), so named/alias forms install or refuse
+ * exactly as their numeric equivalents do. Supported subset only:
  *   every-minute  /  step-minute form  -> MINUTE (mo 1 / N)
  *   M H * * *                          -> DAILY /st HH:MM
  *   M H * * DOW (numeric 0-7, comma)   -> WEEKLY /d MON,... /st HH:MM
  *   M H D * * (numeric dom, comma)     -> MONTHLY /d D,... /st HH:MM
  * Anything else (ranges, steps outside minutely, month != *, dom+dow both
- * restricted, names, ...) returns null.
+ * restricted, L/W/# specials, ...) returns null.
  */
 export function cronToSchtasks(expr: string): SchtasksSchedule | null {
-	const fields = expr.trim().split(/\s+/).filter((f) => f.length > 0);
+	const normalized = normalizeCronExpr(expr);
+	if (normalized === null) return null;
+	const fields = normalized.trim().split(/\s+/).filter((f) => f.length > 0);
 	if (fields.length !== 5) return null;
 	const [minute, hour, dom, month, dow] = fields as [string, string, string, string, string];
 	if (month !== '*') return null;
