@@ -10,6 +10,13 @@ interface Body {
 	cron?: string;
 	timezone?: string;
 	enabled?: boolean;
+	headers?: Record<string, string>;
+	timeoutMs?: number;
+	/** Seconds; converted to timeoutMs server-side. timeoutMs wins if both absent. */
+	timeoutSeconds?: number;
+	timeout?: number;
+	expectBodyPrefix?: string | null;
+	ifNotExists?: boolean;
 }
 
 /**
@@ -32,10 +39,23 @@ export const POST: RequestHandler = async ({ request }) => {
 		name: body.name ?? '',
 		url: body.url ?? '',
 		cronExpr: body.cronExpr ?? body.cron ?? '',
-		timezone: body.timezone ?? 'UTC'
+		timezone: body.timezone ?? 'UTC',
+		headers: body.headers,
+		timeoutMs: body.timeoutMs,
+		timeoutSeconds: body.timeoutSeconds ?? body.timeout,
+		expectBodyPrefix: body.expectBodyPrefix ?? undefined
 	};
 	const v = validateHttpJob(input);
 	if ('error' in v) return json({ error: v.error }, { status: 400 });
-	const job = await createHttpJob(db, { ...input, enabled: body.enabled !== false });
-	return json({ job }, { status: 201 });
+	// Idempotent upsert-by-name (scripted setup re-runs must not duplicate):
+	// same name updates in place unless ifNotExists asks to leave it alone.
+	const { job, created } = await createHttpJob(db, {
+		...input,
+		headers: v.headers,
+		timeoutMs: v.timeoutMs,
+		expectBodyPrefix: v.expectBodyPrefix,
+		enabled: body.enabled !== false,
+		ifNotExists: body.ifNotExists === true
+	});
+	return json({ job, created }, { status: created ? 201 : 200 });
 };

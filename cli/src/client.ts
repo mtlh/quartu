@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CLI_VERSION, machineOsLabel } from './config.js';
+import { CLI_VERSION, ConfigError, expandEnvVars, machineOsLabel } from './config.js';
 
 /**
  * SHA-256 fingerprint of a local job command. This is the ONLY thing about
@@ -8,6 +8,34 @@ import { CLI_VERSION, machineOsLabel } from './config.js';
  */
 export function commandFingerprint(command: string): string {
 	return createHash('sha256').update(command).digest('hex');
+}
+
+/**
+ * Parse repeatable --header flags ("Name: value" or "Name=value").
+ * Values are ${QUARTU_*} env-expanded locally (same allowlist as config),
+ * so scripts can pass `--header "X-Cron-Secret:${QUARTU_CRON_SECRET}"`
+ * without the secret landing in shell history. The expanded value is sent
+ * to the server over TLS and stored in D1 (the Worker needs it to fire);
+ * API/CLI reads always redact it.
+ */
+export function parseHeaderFlags(
+	entries: string[],
+	env: Record<string, string | undefined> = process.env
+): Record<string, string> {
+	const headers: Record<string, string> = {};
+	for (const entry of entries) {
+		const colon = entry.indexOf(':');
+		const eq = entry.indexOf('=');
+		const sep = colon >= 0 ? colon : eq;
+		if (sep <= 0) {
+			throw new ConfigError(`Invalid --header "${entry}" (expected "Name: value")`);
+		}
+		const name = entry.slice(0, sep).trim();
+		const value = expandEnvVars(entry.slice(sep + 1).trim(), env);
+		if (!name) throw new ConfigError(`Invalid --header "${entry}" (empty header name)`);
+		headers[name] = value;
+	}
+	return headers;
 }
 
 export interface MeResponse {
@@ -108,6 +136,10 @@ export interface RegistryJob {
 	command: string;
 	commandFingerprint: string | null;
 	url: string | null;
+	/** Header names → values, ALWAYS redacted server-side ('•••'). */
+	headers: Record<string, string>;
+	timeoutMs: number;
+	expectBodyPrefix: string | null;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;
@@ -159,6 +191,17 @@ export interface CreateHttpJobInput {
 	cronExpr: string;
 	timezone?: string;
 	enabled?: boolean;
+	headers?: Record<string, string>;
+	timeoutMs?: number;
+	timeoutSeconds?: number;
+	expectBodyPrefix?: string | null;
+	/** Upsert-by-name is the default; leave an existing job untouched instead. */
+	ifNotExists?: boolean;
+}
+
+export interface CreateHttpJobResponse {
+	job: RegistryJob;
+	created: boolean;
 }
 
 export interface PatchJobInput {
@@ -167,6 +210,10 @@ export interface PatchJobInput {
 	url?: string;
 	cronExpr?: string;
 	timezone?: string;
+	headers?: Record<string, string>;
+	timeoutMs?: number;
+	timeoutSeconds?: number;
+	expectBodyPrefix?: string | null;
 }
 
 export class QuartuApiError extends Error {
@@ -309,8 +356,8 @@ export class QuartuClient {
 		return this.request<{ machines: RegistryMachine[] }>('/api/v1/machines');
 	}
 
-	createHttpJob(input: CreateHttpJobInput): Promise<{ job: RegistryJob }> {
-		return this.request<{ job: RegistryJob }>('/api/v1/http/jobs', {
+	createHttpJob(input: CreateHttpJobInput): Promise<CreateHttpJobResponse> {
+		return this.request<CreateHttpJobResponse>('/api/v1/http/jobs', {
 			method: 'POST',
 			body: JSON.stringify(input)
 		});

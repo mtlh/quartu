@@ -15,6 +15,15 @@ export interface Job {
 	/** SHA-256 of the local command (local jobs); plaintext never synced. */
 	commandFingerprint: string | null;
 	url: string | null;
+	/**
+	 * HTTP-job request headers. On every read path (web UI, API, CLI) values
+	 * are REDACTED to '•••' — only the cron Worker reads raw values from D1.
+	 */
+	headers: Record<string, string>;
+	/** Per-job fetch timeout for HTTP jobs (ms, 1000–300000; default 60000). */
+	timeoutMs: number;
+	/** HTTP jobs only: run counts as success only if the trimmed body starts with this. */
+	expectBodyPrefix: string | null;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;

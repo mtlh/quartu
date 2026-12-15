@@ -31,7 +31,9 @@ export const GET: RequestHandler = async ({ request, params }) => {
 
 /**
  * Registry patch (web toggle + HTTP-job edits): {enabled} for any job;
- * {name,url,cronExpr,timezone} only for http jobs. See patchJob in db.ts.
+ * {name,url,cronExpr,timezone,headers,timeoutMs|timeoutSeconds,expectBodyPrefix}
+ * only for http jobs. See patchJob in db.ts. Header values are write-only:
+ * responses always redact them.
  */
 export const PATCH: RequestHandler = async ({ request, params }) => {
 	const a = await authed(request);
@@ -45,6 +47,10 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		url?: string;
 		cronExpr?: string;
 		timezone?: string;
+		headers?: Record<string, string>;
+		timeoutMs?: number;
+		timeoutSeconds?: number;
+		expectBodyPrefix?: string | null;
 	} = {};
 	if (body.enabled !== undefined) {
 		if (typeof body.enabled !== 'boolean')
@@ -57,6 +63,24 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 				return json({ error: `${key} must be a string` }, { status: 400 });
 			patch[key] = body[key];
 		}
+	}
+	if (body.headers !== undefined) {
+		if (body.headers === null || typeof body.headers !== 'object' || Array.isArray(body.headers))
+			return json({ error: 'headers must be an object of name: value pairs' }, { status: 400 });
+		patch.headers = body.headers as Record<string, string>;
+	}
+	if (typeof body.timeoutMs === 'number') patch.timeoutMs = body.timeoutMs;
+	else if (body.timeoutMs !== undefined)
+		return json({ error: 'timeoutMs must be a number' }, { status: 400 });
+	const timeoutSeconds =
+		typeof body.timeoutSeconds === 'number' ? body.timeoutSeconds : body.timeout;
+	if (typeof timeoutSeconds === 'number') patch.timeoutSeconds = timeoutSeconds;
+	else if (body.timeoutSeconds !== undefined || body.timeout !== undefined)
+		return json({ error: 'timeout must be a number (seconds)' }, { status: 400 });
+	if (body.expectBodyPrefix !== undefined) {
+		if (body.expectBodyPrefix !== null && typeof body.expectBodyPrefix !== 'string')
+			return json({ error: 'expectBodyPrefix must be a string or null' }, { status: 400 });
+		patch.expectBodyPrefix = body.expectBodyPrefix as string | null;
 	}
 	if (Object.keys(patch).length === 0)
 		return json({ error: 'no editable fields supplied' }, { status: 400 });

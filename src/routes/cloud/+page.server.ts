@@ -11,15 +11,29 @@ export const actions: Actions = {
 		const db = getDb();
 		if (!db) return fail(503, { error: 'Database not configured — bind D1 first.' });
 		const form = await request.formData();
+		// Headers: one "Name: value" per line (values are write-only after this).
+		const headers: Record<string, string> = {};
+		for (const line of String(form.get('headers') ?? '').split(/\r?\n/)) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			const sep = trimmed.indexOf(':');
+			if (sep <= 0)
+				return fail(400, { error: `Invalid header line: ${trimmed} (expected "Name: value").` });
+			headers[trimmed.slice(0, sep).trim()] = trimmed.slice(sep + 1).trim();
+		}
+		const timeoutRaw = String(form.get('timeout') ?? '').trim();
 		const input = {
 			name: String(form.get('name') ?? ''),
 			url: String(form.get('url') ?? ''),
 			cronExpr: String(form.get('cron') ?? ''),
-			timezone: String(form.get('timezone') ?? 'UTC')
+			timezone: String(form.get('timezone') ?? 'UTC'),
+			headers,
+			...(timeoutRaw ? { timeoutSeconds: Number(timeoutRaw) } : {}),
+			expectBodyPrefix: String(form.get('expectBodyPrefix') ?? '').trim() || undefined
 		};
 		const v = validateHttpJob(input);
 		if ('error' in v) return fail(400, { error: v.error });
-		const job = await createHttpJob(db, input);
-		return { success: true, name: job.name };
+		const { job, created } = await createHttpJob(db, input);
+		return { success: true, name: job.name, created };
 	}
 };

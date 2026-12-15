@@ -44,6 +44,22 @@
 						? `withheld on ${job.machineName ?? 'your machine'} · sha256:${job.commandFingerprint.slice(0, 8)}… (fingerprint only — the command itself never leaves that machine)`
 						: 'Withheld — local commands are never synced to Quartu')}
 		</dd>
+		{#if job.target === 'http'}
+			<dt>Timeout</dt>
+			<dd class="mono">{job.timeoutMs / 1000}s</dd>
+			{#if Object.keys(job.headers).length > 0}
+				<dt>Headers</dt>
+				<dd class="mono">
+					{#each Object.keys(job.headers) as h (h)}
+						{h}: •••<br />
+					{/each}
+				</dd>
+			{/if}
+			{#if job.expectBodyPrefix}
+				<dt>Expect body prefix</dt>
+				<dd class="mono">{job.expectBodyPrefix}</dd>
+			{/if}
+		{/if}
 		{#if job.cwd}<dt>Working dir</dt>
 			<dd class="mono">{job.cwd}</dd>{/if}
 		{#if job.nativeId}<dt>Native ID</dt>

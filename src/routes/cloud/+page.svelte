@@ -21,7 +21,10 @@
 
 {#if form?.error}<p class="banner" role="alert">{form.error}</p>{/if}
 {#if form?.success}
-	<p class="banner" role="status">Created HTTP job <strong>{form.name}</strong>.</p>
+	<p class="banner" role="status">
+		{form.created ? 'Created' : 'Updated'} HTTP job <strong>{form.name}</strong> (same-name jobs are updated,
+		not duplicated).
+	</p>
 {/if}
 
 <section class="card" aria-labelledby="new-http-job">
@@ -82,6 +85,37 @@
 					<option value="Australia/Sydney"></option>
 				</datalist>
 			</label>
+			<label class="field" for="job-timeout">
+				Timeout (seconds, 1–300, default 60)
+				<input
+					class="text mono"
+					id="job-timeout"
+					name="timeout"
+					type="number"
+					min="1"
+					max="300"
+					placeholder="60"
+				/>
+			</label>
+			<label class="field" for="job-prefix">
+				Expect body prefix (optional)
+				<input
+					class="text mono"
+					id="job-prefix"
+					name="expectBodyPrefix"
+					placeholder="Leaderboard cycle complete."
+					autocomplete="off"
+				/>
+			</label>
+			<label class="field" for="job-headers">
+				Headers (optional, one Name: value per line; values stored but never shown; https only)
+				<textarea
+					class="text mono"
+					id="job-headers"
+					name="headers"
+					rows="2"
+					placeholder="X-Cron-Secret: …"></textarea>
+			</label>
 			<div class="form-actions">
 				<button class="btn" type="submit">Create</button>
 			</div>
@@ -89,7 +123,7 @@
 	</form>
 	<p class="hint" id="http-job-hint">
 		Requires the live database (demo mode is read-only). A run is recorded on every fire;
-		non-2xx/3xx responses count as failures.
+		non-2xx/3xx responses count as failures, as do bodies not starting with the expected prefix.
 	</p>
 </section>
 
