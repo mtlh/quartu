@@ -16,13 +16,15 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
+	<link rel="icon" href={favicon} type="image/svg+xml" />
 	<title>Quartu — cron control plane</title>
 </svelte:head>
 
+<a class="skip-link" href="#main">Skip to content</a>
+
 <div class="shell">
 	<header class="topbar">
-		<a class="brand" href={resolve('/')}>Quartu<span>.</span></a>
+		<a class="brand" href={resolve('/')}>Quartu<span aria-hidden="true">.</span></a>
 		<nav aria-label="Primary">
 			{#each links as link (link.href)}
 				<a
@@ -37,5 +39,9 @@
 			{/each}
 		</nav>
 	</header>
-	<main>{@render children()}</main>
+	<main id="main" tabindex="-1">
+		{@render children()}
+	</main>
+
+	<footer class="site-footer">Quartu — cron control plane. Local jobs run on your machines.</footer>
 </div>
