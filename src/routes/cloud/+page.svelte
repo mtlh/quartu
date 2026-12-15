@@ -30,101 +30,149 @@
 <section class="card" aria-labelledby="new-http-job">
 	<h2 id="new-http-job">New HTTP job</h2>
 	<form method="POST" action="?/createHttpJob">
-		<div class="form-grid">
-			<label class="field" for="job-name">
-				Name
-				<input
-					class="text"
-					id="job-name"
-					name="name"
-					placeholder="status-ping"
-					autocomplete="off"
-					required
-				/>
-			</label>
-			<label class="field" for="job-url">
-				URL
-				<input
-					class="text"
-					id="job-url"
-					name="url"
-					type="url"
-					placeholder="https://example.com/healthz"
-					autocomplete="off"
-					required
-				/>
-			</label>
-			<label class="field" for="job-cron">
-				Cron
-				<input
-					class="text mono"
-					id="job-cron"
-					name="cron"
-					placeholder="*/15 * * * *"
-					autocomplete="off"
-					required
-				/>
-			</label>
-			<label class="field" for="job-timezone">
-				Timezone
-				<input
-					class="text mono"
-					id="job-timezone"
-					name="timezone"
-					value="UTC"
-					list="tzlist"
-					autocomplete="off"
-				/>
-				<datalist id="tzlist">
-					<option value="UTC"></option>
-					<option value="Europe/London"></option>
-					<option value="Europe/Paris"></option>
-					<option value="America/New_York"></option>
-					<option value="America/Los_Angeles"></option>
-					<option value="Asia/Tokyo"></option>
-					<option value="Australia/Sydney"></option>
-				</datalist>
-			</label>
-			<label class="field" for="job-timeout">
-				Timeout (seconds, 1–300, default 60)
-				<input
-					class="text mono"
-					id="job-timeout"
-					name="timeout"
-					type="number"
-					min="1"
-					max="300"
-					placeholder="60"
-				/>
-			</label>
-			<label class="field" for="job-prefix">
-				Expect body prefix (optional)
-				<input
-					class="text mono"
-					id="job-prefix"
-					name="expectBodyPrefix"
-					placeholder="Leaderboard cycle complete."
-					autocomplete="off"
-				/>
-			</label>
-			<label class="field" for="job-headers">
-				Headers (optional, one Name: value per line; values stored but never shown; https only)
-				<textarea
-					class="text mono"
-					id="job-headers"
-					name="headers"
-					rows="2"
-					placeholder="X-Cron-Secret: …"></textarea>
-			</label>
-			<div class="form-actions">
-				<button class="btn" type="submit">Create</button>
+		<div class="form-group">
+			<h3 class="form-group-title">Destination</h3>
+			<div class="job-form-grid">
+				<label class="field field--name" for="job-name">
+					<span class="field-head">Name</span>
+					<input
+						class="text"
+						id="job-name"
+						name="name"
+						placeholder="status-ping"
+						autocomplete="off"
+						aria-describedby="job-name-help"
+						required
+					/>
+					<span class="field-help" id="job-name-help">
+						An existing job with this name is updated, not duplicated.
+					</span>
+				</label>
+				<label class="field field--url" for="job-url">
+					<span class="field-head">URL</span>
+					<input
+						class="text"
+						id="job-url"
+						name="url"
+						type="url"
+						inputmode="url"
+						spellcheck="false"
+						placeholder="https://example.com/healthz"
+						autocomplete="off"
+						aria-describedby="job-url-help"
+						required
+					/>
+					<span class="field-help" id="job-url-help">
+						Fetched on every fire. Must use <code>https://</code> when headers are set.
+					</span>
+				</label>
 			</div>
 		</div>
+
+		<div class="form-group">
+			<h3 class="form-group-title">Schedule</h3>
+			<div class="job-form-grid">
+				<label class="field field--cron" for="job-cron">
+					<span class="field-head">Cron</span>
+					<input
+						class="text mono"
+						id="job-cron"
+						name="cron"
+						placeholder="*/15 * * * *"
+						autocomplete="off"
+						spellcheck="false"
+						aria-describedby="job-cron-help"
+						required
+					/>
+					<span class="field-help" id="job-cron-help">
+						minute · hour · day of month · month · day of week
+					</span>
+				</label>
+				<label class="field field--tz" for="job-timezone">
+					<span class="field-head">Timezone <span class="field-opt">Optional</span></span>
+					<input
+						class="text mono"
+						id="job-timezone"
+						name="timezone"
+						value="UTC"
+						list="tzlist"
+						autocomplete="off"
+						spellcheck="false"
+						aria-describedby="job-timezone-help"
+					/>
+					<datalist id="tzlist">
+						<option value="UTC"></option>
+						<option value="Europe/London"></option>
+						<option value="Europe/Paris"></option>
+						<option value="America/New_York"></option>
+						<option value="America/Los_Angeles"></option>
+						<option value="Asia/Tokyo"></option>
+						<option value="Australia/Sydney"></option>
+					</datalist>
+					<span class="field-help" id="job-timezone-help">IANA name, e.g. Europe/London.</span>
+				</label>
+				<label class="field field--timeout" for="job-timeout">
+					<span class="field-head">Timeout <span class="field-opt">Optional</span></span>
+					<input
+						class="text mono"
+						id="job-timeout"
+						name="timeout"
+						type="number"
+						min="1"
+						max="300"
+						placeholder="60"
+						aria-describedby="job-timeout-help"
+					/>
+					<span class="field-help" id="job-timeout-help">Seconds, 1–300. Default 60.</span>
+				</label>
+			</div>
+		</div>
+
+		<div class="form-group">
+			<h3 class="form-group-title">Checks &amp; headers</h3>
+			<div class="job-form-grid">
+				<label class="field field--prefix" for="job-prefix">
+					<span class="field-head">
+						Expect body prefix <span class="field-opt">Optional</span>
+					</span>
+					<input
+						class="text mono"
+						id="job-prefix"
+						name="expectBodyPrefix"
+						placeholder="Leaderboard cycle complete."
+						autocomplete="off"
+						spellcheck="false"
+						aria-describedby="job-prefix-help"
+					/>
+					<span class="field-help" id="job-prefix-help">
+						Response body must start with this text, or the run fails.
+					</span>
+				</label>
+				<label class="field field--headers" for="job-headers">
+					<span class="field-head">Headers <span class="field-opt">Optional</span></span>
+					<textarea
+						class="text mono"
+						id="job-headers"
+						name="headers"
+						rows="3"
+						spellcheck="false"
+						placeholder="X-Cron-Secret: …"
+						aria-describedby="job-headers-help"></textarea>
+					<span class="field-help" id="job-headers-help">
+						One <code>Name: value</code> per line. Values are stored but never shown; HTTPS only.
+					</span>
+				</label>
+			</div>
+		</div>
+
+		<div class="form-footer">
+			<p class="hint" id="http-job-hint">
+				Requires the live database (demo mode is read-only). A run is recorded on every fire;
+				non-2xx/3xx responses count as failures, as do bodies not starting with the expected prefix.
+			</p>
+			<button class="btn" type="submit">Create HTTP job</button>
+		</div>
 	</form>
-	<p class="hint" id="http-job-hint">
-		Requires the live database (demo mode is read-only). A run is recorded on every fire;
-		non-2xx/3xx responses count as failures, as do bodies not starting with the expected prefix.
-	</p>
 </section>
 
 <section class="card card--table" aria-label="Cloud jobs">

@@ -521,12 +521,35 @@ table.jobs time {
 	display: flex;
 	flex-direction: column;
 	gap: 0.35rem;
+	min-width: 0;
 	font-weight: 600;
 	font-size: 0.9rem;
 }
 
+.field-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.field-opt {
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.field-help {
+	color: var(--muted);
+	font-size: 0.8rem;
+	font-weight: 400;
+	line-height: 1.4;
+}
+
 input.text,
-select.text {
+select.text,
+textarea.text {
 	font: inherit;
 	font-weight: 400;
 	min-height: 2.75rem;
@@ -538,9 +561,91 @@ select.text {
 	color: var(--text);
 }
 
-input.text::placeholder {
+textarea.text {
+	resize: vertical;
+	line-height: 1.45;
+}
+
+input.text::placeholder,
+textarea.text::placeholder {
 	color: var(--muted);
 	opacity: 1;
+}
+
+/* ---- Grouped forms (e.g. New HTTP job) ---- */
+.form-group + .form-group {
+	margin-top: 1.5rem;
+}
+
+.form-group-title {
+	margin: 0 0 0.85rem;
+	color: var(--muted);
+	font-size: 0.72rem;
+	font-weight: 650;
+	text-transform: uppercase;
+	letter-spacing: 0.07em;
+}
+
+.job-form-grid {
+	display: grid;
+	grid-template-columns: repeat(12, 1fr);
+	gap: 1rem 1.25rem;
+	align-items: start;
+}
+
+.field--name {
+	grid-column: span 4;
+}
+
+.field--url {
+	grid-column: span 8;
+}
+
+.field--cron {
+	grid-column: span 4;
+}
+
+.field--tz {
+	grid-column: span 5;
+}
+
+.field--timeout {
+	grid-column: span 3;
+}
+
+.field--prefix {
+	grid-column: span 5;
+}
+
+.field--headers {
+	grid-column: span 7;
+}
+
+@media (max-width: 48rem) {
+	.job-form-grid > * {
+		grid-column: span 12;
+	}
+}
+
+.form-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 1.5rem;
+	margin-top: 1.5rem;
+	padding-top: 1.25rem;
+	border-top: 1px solid var(--border);
+}
+
+.form-footer .hint {
+	margin: 0;
+	flex: 1 1 22rem;
+}
+
+.form-footer .btn {
+	flex: none;
+	min-width: 10rem;
 }
 
 .hint {
