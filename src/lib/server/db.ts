@@ -1,3 +1,4 @@
+import { isValidCron, nextRun } from '#lib/cron';
 import { demoJobs, demoMachines, demoRuns } from '#lib/demo';
 import type { Job, JobStatus, Machine, Run, TokenInfo } from '#lib/types';
 import { hashToken } from './auth';
@@ -148,6 +149,249 @@ function demoData(target?: string, jobId?: string): DashboardData {
 		runs: jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns,
 		machines: demoMachines
 	};
+}
+
+/* ---------- registry API (shared by web + CLI) ---------- */
+
+export interface ListJobsOptions {
+	/** Restrict to these targets; omit for all jobs. */
+	targets?: string[];
+	/** Case-insensitive substring match on name/nativeId/source/machine. */
+	search?: string;
+	enabled?: boolean;
+}
+
+export async function listJobs(db: D1Database, opts: ListJobsOptions = {}): Promise<Job[]> {
+	const jobs = await listJobsRaw(db, opts.targets);
+	return jobs.filter(
+		(j) =>
+			(opts.enabled === undefined || j.enabled === opts.enabled) && matchesSearch(j, opts.search)
+	);
+}
+
+function matchesSearch(j: Job, search?: string): boolean {
+	if (!search) return true;
+	const q = search.toLowerCase();
+	return [j.name, j.nativeId ?? '', j.source, j.machineName ?? '', j.url ?? '']
+		.join('\n')
+		.toLowerCase()
+		.includes(q);
+}
+
+async function listJobsRaw(db: D1Database, targets?: string[]): Promise<Job[]> {
+	const res = targets?.length
+		? await db
+				.prepare(
+					`${JOB_SELECT} WHERE j.target IN (${targets.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
+				)
+				.bind(...targets)
+				.all<JobRow>()
+		: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
+	return (res.results ?? []).map(rowToJob);
+}
+
+export async function getJob(db: D1Database, id: string): Promise<Job | null> {
+	const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ?`).bind(id).first<JobRow>();
+	return row ? rowToJob(row) : null;
+}
+
+export async function listRuns(
+	db: D1Database,
+	opts: { jobId?: string; limit?: number } = {}
+): Promise<Run[]> {
+	const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
+	const res = await db
+		.prepare(
+			`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
+			 ${opts.jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT ?`
+		)
+		.bind(...(opts.jobId ? [opts.jobId, limit] : [limit]))
+		.all<Record<string, unknown>>();
+	return (res.results ?? []).map((r) => ({
+		id: String(r['id']),
+		jobId: String(r['job_id']),
+		jobName: String(r['job_name'] ?? ''),
+		startedAt: String(r['started_at']),
+		finishedAt: (r['finished_at'] as string | null) ?? null,
+		exitCode: (r['exit_code'] as number | null) ?? null,
+		trigger: String(r['trigger'] ?? 'scheduled'),
+		stdout: String(r['stdout_truncated'] ?? ''),
+		stderr: String(r['stderr_truncated'] ?? '')
+	}));
+}
+
+export async function listMachines(db: D1Database): Promise<Machine[]> {
+	const machRes = await db
+		.prepare('SELECT * FROM machines ORDER BY name')
+		.all<Record<string, unknown>>();
+	return (machRes.results ?? []).map((m) => {
+		const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
+		return {
+			id: String(m['id']),
+			name: String(m['name']),
+			os: String(m['os'] ?? ''),
+			cliVersion: String(m['cli_version'] ?? ''),
+			lastSeenAt,
+			createdAt: String(m['created_at'] ?? ''),
+			online: online(lastSeenAt)
+		};
+	});
+}
+
+/* ---------- HTTP jobs (web /cloud form + CLI `add-http`, same code path) ---------- */
+
+export interface HttpJobInput {
+	name: string;
+	url: string;
+	cronExpr: string;
+	timezone?: string;
+	enabled?: boolean;
+}
+
+export interface ValidatedHttpJob {
+	name: string;
+	url: string;
+	cronExpr: string;
+	timezone: string;
+}
+
+/**
+ * Validate/normalise HTTP-job fields exactly as the web /cloud form does.
+ * Returns an error string, or the normalised fields on success.
+ */
+export function validateHttpJob(input: {
+	name?: unknown;
+	url?: unknown;
+	cronExpr?: unknown;
+	timezone?: unknown;
+}): ValidatedHttpJob | { error: string } {
+	const name = String(input.name ?? '')
+		.trim()
+		.slice(0, 120);
+	const urlRaw = String(input.url ?? '').trim();
+	const cronExpr = String(input.cronExpr ?? '').trim();
+	const timezone = String(input.timezone ?? 'UTC').trim() || 'UTC';
+	if (!name) return { error: 'Name is required.' };
+	let url: URL;
+	try {
+		url = new URL(urlRaw);
+		if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
+	} catch {
+		return { error: 'Enter a valid http(s) URL.' };
+	}
+	if (!isValidCron(cronExpr)) {
+		return { error: `Invalid cron expression: ${cronExpr}` };
+	}
+	try {
+		new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+	} catch {
+		return { error: `Unknown timezone: ${timezone}` };
+	}
+	return { name, url: url.toString(), cronExpr, timezone };
+}
+
+export async function createHttpJob(db: D1Database, input: HttpJobInput): Promise<Job> {
+	const v = validateHttpJob(input);
+	if ('error' in v) throw new Error(v.error);
+	const enabled = input.enabled !== false;
+	const now = new Date().toISOString();
+	const id = crypto.randomUUID();
+	await db
+		.prepare(
+			`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
+			 command, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+			 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
+		)
+		.bind(
+			id,
+			v.name,
+			v.cronExpr,
+			v.timezone,
+			v.url,
+			enabled ? 1 : 0,
+			enabled ? nextRun(v.cronExpr, v.timezone) : null,
+			now,
+			now
+		)
+		.run();
+	const job = await getJob(db, id);
+	if (!job) throw new Error('failed to create HTTP job');
+	return job;
+}
+
+export interface PatchJobInput {
+	enabled?: boolean;
+	name?: string;
+	url?: string;
+	cronExpr?: string;
+	timezone?: string;
+}
+
+/**
+ * Apply a registry patch (the web job-page toggle, plus HTTP-job edits).
+ * Editable definition fields (name/url/cron/timezone) are HTTP-only, mirroring
+ * the web: local/cloud rows are owned by their sync/import source.
+ */
+export async function patchJob(
+	db: D1Database,
+	id: string,
+	patch: PatchJobInput
+): Promise<Job | { error: string }> {
+	const job = await getJob(db, id);
+	if (!job) return { error: 'job not found' };
+	const now = new Date().toISOString();
+	let { name, url, cronExpr, timezone } = job;
+	const editsDefinition =
+		patch.name !== undefined ||
+		patch.url !== undefined ||
+		patch.cronExpr !== undefined ||
+		patch.timezone !== undefined;
+	if (editsDefinition) {
+		if (job.target !== 'http') {
+			return {
+				error:
+					'only HTTP jobs can be edited here — local/cloud definitions are owned by sync/import'
+			};
+		}
+		const v = validateHttpJob({
+			name: patch.name ?? job.name,
+			url: patch.url ?? job.url ?? '',
+			cronExpr: patch.cronExpr ?? job.cronExpr ?? '',
+			timezone: patch.timezone ?? job.timezone
+		});
+		if ('error' in v) return v;
+		({ name, url, cronExpr, timezone } = v);
+	}
+	const enabled = patch.enabled ?? job.enabled;
+	await db
+		.prepare(
+			`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, enabled = ?,
+			 next_run_at = CASE WHEN ? = 1 AND ? IS NOT NULL THEN ? ELSE next_run_at END,
+			 updated_at = ? WHERE id = ?`
+		)
+		.bind(
+			name,
+			url,
+			cronExpr,
+			timezone,
+			enabled ? 1 : 0,
+			enabled ? 1 : 0,
+			cronExpr,
+			enabled && cronExpr ? nextRun(cronExpr, timezone) : null,
+			now,
+			id
+		)
+		.run();
+	const updated = await getJob(db, id);
+	return updated ?? { error: 'job not found' };
+}
+
+export async function deleteJob(db: D1Database, id: string): Promise<boolean> {
+	const job = await getJob(db, id);
+	if (!job) return false;
+	await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(id).run();
+	await db.prepare('DELETE FROM jobs WHERE id = ?').bind(id).run();
+	return true;
 }
 
 export async function setJobEnabled(db: Db, id: string, enabled: boolean): Promise<void> {
