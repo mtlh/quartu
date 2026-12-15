@@ -667,6 +667,18 @@ textarea.text::placeholder {
 	grid-column: span 3;
 }
 
+.field--method {
+	grid-column: span 4;
+}
+
+.field--expected-status {
+	grid-column: span 4;
+}
+
+.field--body {
+	grid-column: span 12;
+}
+
 .field--prefix {
 	grid-column: span 5;
 }

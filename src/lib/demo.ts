@@ -41,6 +41,10 @@ export const demoJobs: Job[] = [
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
+		method: 'GET',
+		body: null,
+		bodySet: false,
+		expectedStatus: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -67,6 +71,10 @@ export const demoJobs: Job[] = [
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
+		method: 'GET',
+		body: null,
+		bodySet: false,
+		expectedStatus: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -93,6 +101,10 @@ export const demoJobs: Job[] = [
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
+		method: 'GET',
+		body: null,
+		bodySet: false,
+		expectedStatus: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -119,6 +131,10 @@ export const demoJobs: Job[] = [
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
+		method: 'GET',
+		body: null,
+		bodySet: false,
+		expectedStatus: null,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -145,6 +161,10 @@ export const demoJobs: Job[] = [
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
+		method: 'GET',
+		body: null,
+		bodySet: false,
+		expectedStatus: null,
 		createdAt: created,
 		updatedAt: created
 	}
