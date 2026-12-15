@@ -10,6 +10,15 @@ import {
 	validateHttpJob
 } from '#lib/http-job';
 import type { HttpJobInput } from '#lib/http-job';
+import {
+	computeRunSeries,
+	emptySeriesBuckets,
+	normalizeSeriesOptions,
+	seriesFromAggregateRows,
+	type RunSeries,
+	type RunSeriesAggregateRow,
+	type RunSeriesOptions
+} from '#lib/run-series';
 import type {
 	AuditActorKind,
 	AuditEvent,
@@ -20,6 +29,9 @@ import type {
 	RunStats,
 	TokenInfo
 } from '#lib/types';
+
+export { computeRunSeries } from '#lib/run-series';
+export type { RunSeries, RunSeriesBucket, RunSeriesOptions } from '#lib/run-series';
 import { hashToken } from './auth';
 
 export type Db = D1Database | undefined;
@@ -282,6 +294,48 @@ export async function listJobRunStats(
 	return out;
 }
 
+/**
+ * Time series for graphs: gap-filled hourly/daily buckets over a trailing
+ * window (default 30 days daily; hourly capped at 7 days), optionally for one
+ * job. Bucketing is done in SQL (strftime over started_at, UTC-aligned to
+ * match the pure helpers in run-series.ts); gaps are filled in TS.
+ */
+export async function getRunSeries(
+	db: D1Database,
+	opts: { jobId?: string; days?: number; bucket?: RunSeriesOptions['bucket'] } = {}
+): Promise<RunSeries> {
+	const { days, bucket } = normalizeSeriesOptions(opts);
+	const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+	const bucketExpr =
+		bucket === 'hour'
+			? "strftime('%Y-%m-%dT%H:00:00.000Z', started_at)"
+			: "strftime('%Y-%m-%dT00:00:00.000Z', started_at)";
+	const where = opts.jobId ? 'WHERE job_id = ? AND started_at >= ?' : 'WHERE started_at >= ?';
+	const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
+	const res = await db
+		.prepare(
+			`SELECT ${bucketExpr} AS bucket, ${STATS_AGGREGATE} FROM runs ${where} GROUP BY bucket ORDER BY bucket ASC`
+		)
+		.bind(...binds)
+		.all<Record<string, unknown>>();
+	const rows: RunSeriesAggregateRow[] = (res.results ?? []).map((r) => ({
+		bucket: String(r['bucket'] ?? ''),
+		run_count: (r['run_count'] as number | null) ?? null,
+		success_count: (r['success_count'] as number | null) ?? null,
+		failure_count: (r['failure_count'] as number | null) ?? null,
+		exited_count: (r['exited_count'] as number | null) ?? null,
+		avg_duration_ms: (r['avg_duration_ms'] as number | null) ?? null,
+		max_duration_ms: (r['max_duration_ms'] as number | null) ?? null
+	}));
+	return seriesFromAggregateRows(rows, { days, bucket });
+}
+
+/** An all-zero gap-filled series (fallbacks/demo-empty states). */
+export function emptyRunSeries(opts: RunSeriesOptions = {}): RunSeries {
+	const { days, bucket, now } = normalizeSeriesOptions(opts);
+	return { bucket, windowDays: days, buckets: emptySeriesBuckets(days, bucket, now) };
+}
+
 function clampStatsDays(days: number | undefined): number {
 	if (days === undefined || !Number.isFinite(days)) return STATS_WINDOW_DAYS;
 	return Math.min(3650, Math.max(1, Math.floor(days)));
@@ -361,6 +415,11 @@ export interface DashboardData {
 	/** Trailing-30-day aggregates (see getRunStats); zeroed in demo when no runs fall in-window. */
 	overviewStats: RunStats;
 	jobStats: Record<string, RunStats>;
+	/**
+	 * Gap-filled daily series for the trailing 30 days (global on list pages,
+	 * the requested job's on /jobs/[id]). Feeds the run-history graphs.
+	 */
+	series: RunSeries;
 }
 
 function online(lastSeenAt: string | null): boolean {
@@ -401,12 +460,14 @@ export async function loadDashboard(
 		// via the aggregate fallbacks rather than failing the page.
 		const statsPromise = getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS));
 		const jobStatsPromise = listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>);
-		const [jobsRes, runsRes, machRes, overviewStats, jobStats] = await Promise.all([
+		const seriesPromise = getRunSeries(db, { jobId }).catch(() => emptyRunSeries());
+		const [jobsRes, runsRes, machRes, overviewStats, jobStats, series] = await Promise.all([
 			jobsPromise,
 			runsPromise,
 			machinesPromise,
 			statsPromise,
-			jobStatsPromise
+			jobStatsPromise,
+			seriesPromise
 		]);
 		const jobs = (jobsRes.results ?? []).map((r) => rowToJob(r));
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
@@ -424,7 +485,7 @@ export async function loadDashboard(
 				online: online(lastSeenAt)
 			};
 		});
-		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats };
+		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats, series };
 	} catch (err) {
 		console.error('loadDashboard failed, falling back to demo data:', err);
 		return demoData(target, jobId);
@@ -446,7 +507,8 @@ function demoData(target?: string, jobId?: string): DashboardData {
 		runs: jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns,
 		machines: demoMachines,
 		overviewStats: computeRunStats(demoRuns),
-		jobStats
+		jobStats,
+		series: computeRunSeries(jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns)
 	};
 }
 

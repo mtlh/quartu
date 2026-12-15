@@ -5,6 +5,7 @@ import {
 	deleteJob,
 	getDb,
 	getJob,
+	getRunSeries,
 	getRunStats,
 	listRuns,
 	patchJob,
@@ -34,6 +35,7 @@ export const GET: RequestHandler = async ({ request, params }) => {
 		job,
 		runs: await listRuns(a.db, { jobId: job.id }),
 		stats: await getRunStats(a.db, { jobId: job.id }),
+		series: await getRunSeries(a.db, { jobId: job.id }),
 		previews: job.enabled && job.cronExpr ? nextRuns(job.cronExpr, job.timezone, new Date(), 5) : []
 	});
 };

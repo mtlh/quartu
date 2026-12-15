@@ -1,6 +1,7 @@
 <script lang="ts">
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
+	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -47,6 +48,7 @@
 		<dt>Max duration</dt>
 		<dd class="mono">{formatDurationMs(data.overviewStats.maxDurationMs)}</dd>
 	</dl>
+	<RunSeriesChart series={data.series} runs={data.runs} durationLabel="Duration (latest 50 runs)" />
 </section>
 
 {#if data.failed.length > 0}
