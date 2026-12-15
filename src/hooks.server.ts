@@ -32,14 +32,15 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const isPublic =
+		path === '/' ||
 		path === '/login' ||
 		path.startsWith('/auth/') ||
 		path.startsWith('/.well-known/') ||
 		isApi ||
 		path.startsWith('/_app/');
 
-	// Public paths skip the session lookup entirely: /login verifies the
-	// session itself (in its load), /auth and /api have their own auth, and
+	// Public paths skip the session lookup entirely: / and /login verify
+	// the session themselves (in their loads), /auth and /api have their own auth, and
 	// /_app assets are static. This also removes a duplicate session query
 	// from every login page load. locals.ownerAuthed has no readers today;
 	// it is set to false for public paths (allowOpen still counts as authed).

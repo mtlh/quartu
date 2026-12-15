@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import GitHubIcon from '#lib/components/GitHubIcon.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -19,7 +20,10 @@
 {#if data.githubConfigured}
 	<p>
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-		<a class="btn" href={githubHref}>Sign in with GitHub</a>
+		<a class="btn" href={githubHref}>
+			<GitHubIcon />
+			Sign in with GitHub
+		</a>
 	</p>
 {:else if !data.allowOpen}
 	<p class="banner">

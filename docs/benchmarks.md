@@ -8,10 +8,10 @@ against a committed baseline — CI should only fail on a real regression.
 
 ## Configs
 
-| File               | Scope                                                     | Baseline                              |
-| ------------------ | --------------------------------------------------------- | ------------------------------------- |
-| `.pulse.json`      | Deployed web page (mobile, 3 runs) + `cli-startup` action | `.pulse/baseline.json` committed      |
-| `.pulse-self.json` | Actions only: `cli-startup` (no Chrome, no network)       | none committed; absolute budgets only |
+| File               | Scope                                                                 | Baseline                              |
+| ------------------ | --------------------------------------------------------------------- | ------------------------------------- |
+| `.pulse.json`      | Deployed web pages `/` + `/login` (mobile, 3 runs) + four CLI actions | `.pulse/baseline.json` committed      |
+| `.pulse-self.json` | Actions only: the four CLI actions (no Chrome, no network)            | none committed; absolute budgets only |
 
 Reports (`.pulse/report.*`, `.pulse-self/`) are gitignored; only the web
 baseline is tracked.
@@ -50,9 +50,11 @@ audit remains the post-merge `web` pulse job.
 
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
-Unauthenticated requests serve the sign-in shell (`finalUrl …/login?next=/`),
-so this gates the page every visitor loads first — **not** the authenticated
-dashboard, which pulse cannot reach without a session (see follow-ups below).
+Both URLs are public first-load surfaces: `/` is the home screen and
+`/login` the sign-in shell, so together they gate every page a
+signed-out visitor can load — **not** the authenticated dashboard
+(`/overview`, `/local`, …), which pulse cannot reach without a session
+(see follow-ups below).
 
 | Metric       | Measured |  Budget (max) | Regression |
 | ------------ | -------: | ------------: | ---------: |
@@ -83,43 +85,60 @@ tightened to `max: 0` / `maxViolations: 0` (baseline refreshed at the same
 time; the CLI size baselines also moved for the intentional cli-web-parity
 command surface, #30).
 
-### CLI (`scripts/cli-bench.mjs`, the `cli-startup` action)
+### CLI (`scripts/cli-bench.mjs`, the `cli-help` / `cli-offline` / `cli-errors` / `cli-size` actions)
 
 Adapted from pulse-audit's own `cli-bench.mjs`: one discarded warm-up, then
-7 samples per case, median cold-process wall time. `list --json` runs with an
-empty temp `XDG_CONFIG_HOME` so it is offline and hermetic. Every case must
-exit 0 except `unknownCmdMs`, which expects commander's exit 1.
+7 samples per case (3 for the slow schtasks probes), median cold-process
+wall time. Runs with an empty temp `XDG_CONFIG_HOME` so it is offline and
+hermetic, and every case needs no server. Coverage is total: each of the
+19 commands (plus the `create-http`/`rm` aliases) has a `--help` case in
+`cli-help` and at least one executable case elsewhere — success paths in
+`cli-offline` (local `list`/`status` fallbacks, dry-runs, `scan`,
+`doctor`), exit-code/error paths in `cli-errors` (unknown command/option,
+missing args/options, invalid cron, no-config/not-found per command).
+Exit codes are asserted per case (0 success, 1 commander usage, 2
+config/not-found). `cli-size` budgets every `cli/dist` entry chunk by
+module prefix plus total size and file count, so no lazy chunk can
+balloon unseen. `npm run bench:cli` runs `--suite all`.
 
-| Metric            | Measured (median) | Budget (max) |
-| ----------------- | ----------------: | -----------: |
-| `versionMs`       |       ~90–105 ms† |       250 ms |
-| `helpMs`          |       ~90–105 ms† |       250 ms |
-| `doctorHelpMs`    |          ~130 ms† |       400 ms |
-| `addHttpHelpMs`   |          ~130 ms† |       400 ms |
-| `listMs`          |          ~150 ms† |       400 ms |
-| `listOfflineMs`   |          ~155 ms† |       400 ms |
-| `statusOfflineMs` |          ~150 ms† |       400 ms |
-| `unknownCmdMs`    |          ~135 ms† |       400 ms |
-| `distBytes`       |       110,347 B † |    163,840 B |
-| `cliJsBytes`      |         3,545 B † |     12,288 B |
+| Metric                          |  Measured (median) |              Budget (max) |
+| ------------------------------- | -----------------: | ------------------------: |
+| `versionMs` / `helpMs`          |        ~90–105 ms† |                    250 ms |
+| every `<cmd>HelpMs`             |       ~110–135 ms† |                400 ms ea. |
+| `list*` / `status*` executable  |       ~115–160 ms† |                    600 ms |
+| every `cli-errors` case         |        ~90–180 ms† |                    400 ms |
+| `doctorExecMs` (schtasks probe) |       ~1,000 ms† ‡ |           5,000 ms (warn) |
+| `scanMs` (schtasks probe)       |       ~2,500 ms† ‡ |          15,000 ms (warn) |
+| `distBytes`                     |        110,347 B † |                 163,840 B |
+| `cliJsBytes`                    |          3,545 B † |                  12,288 B |
+| `mainBytes` (largest chunk)     |         53,704 B † |                  98,304 B |
+| other entry chunks              | 321–9,337 B each † | 2–20 KiB ea. (see config) |
+| `chunkBytes` (shared `chunk-*`) |         16,379 B † |                  32,768 B |
+| `fileCount`                     |                 17 |                        24 |
 
 † Dev-machine medians on a loaded Windows box (bare `node -e ""` cold
 start alone measures ~90 ms there); CI runners are faster. Timings drift
 with machine load; the budgets, not the medians, are the contract.
+‡ `doctor`/`scan` probe `schtasks /query` on Windows (seconds there);
+off-Windows `scan` exits 2 by design (asserted per-platform) and
+`doctor` warns on schtasks. Both are sampled 3×, budgeted as warnings.
 
-`--version`/`--help` staying near bare-Node startup is the point: the
+`--version`/`--help` (and now every subcommand `--help`) staying near
+bare-Node startup is the point: the
 entry point (`cli/src/cli.ts`, ~3.5 KiB) answers both itself and only
 dynamically imports the full program (`cli/src/main.ts`) for real
 commands; inside actions, config (Zod)/client/state likewise load lazily,
 and `list`/`status` skip those chunks entirely when no config/project
 file exists on disk (light `cli/src/paths.ts` checks). An eager heavy
 import into the entry point shows up here immediately — `cliJsBytes`
-guards exactly that. In `.pulse.json` timing regression is 50% (was
-100%): the absolute ceilings are the gate, the baseline delta catches
-blowups above noise. `.pulse-self.json` keeps 25% — inert with no
+guards exactly that. In `.pulse.json` timing regression is 100%: the
+absolute ceilings are the gate, and the baseline delta only catches
+blowups above the noise floor (a 90 ms median swings ±50% with machine
+load; a doubling is a real regression). `.pulse-self.json` keeps 25% — inert with no
 committed baseline, meaningful for a same-machine local
-`--update-baseline`. All bench cases must exit 0 except `unknownCmdMs`,
-which asserts commander's exit-1 error path.
+`--update-baseline`. Exit codes are asserted per case: 0 for
+success/help paths, 1 for commander usage errors, 2 for config and
+not-found failures.
 
 ## Running
 
@@ -147,7 +166,7 @@ npx pulse baseline prune                # after removing a URL from the config
 
 ## Follow-ups (deliberately out of scope here)
 
-- Authenticated dashboard pages (`/`, `/local`, `/cloud`, `/runs`) behind
+- Authenticated dashboard pages (`/overview`, `/local`, `/cloud`, `/runs`) behind
   GitHub OAuth — pulse supports cookie/header auth; needs a CI-safe session.
 - Web build-output size budgets (`.svelte-kit/output`) alongside the
   deployed-page audit.
