@@ -7,7 +7,7 @@ Two pieces, one system:
 
 | Piece   | Where                                            | Role                                                                |
 | ------- | ------------------------------------------------ | ------------------------------------------------------------------- |
-| Web app | this repo (SvelteKit on Cloudflare Workers + D1) | Registry/dashboard: `/local`, `/cloud`, run history                 |
+| Web app | this repo (SvelteKit on Cloudflare Workers + D1) | Home `/`, dashboard `/overview`, `/local`, `/cloud`, run history    |
 | CLI     | [`cli/`](cli/README.md) — `@mtlh/quartu` on npm  | Setup-driven per machine: discover native crons, sync, run + report |
 
 Quartu is **registry-first**: the web app never executes commands on your machines.
@@ -103,14 +103,16 @@ Remember to set the GitHub OAuth secrets on the web Worker itself.
 ## Performance benchmarks (pulse-audit)
 
 This repo is gated by [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit):
-`.pulse.json` budgets the deployed web page (mobile, 3 runs, committed
-baseline in `.pulse/baseline.json`) and, via a `cli-startup` command action
-(`scripts/cli-bench.mjs`), the CLI's `--version`/`--help`/`doctor --help`/
-`list --json` startup medians and `cli/dist` size. `.pulse-self.json` is the
-actions-only config CI runs on every PR (`.github/workflows/pulse.yml`); the
-full web audit runs on push to `main`. Budgets are ceilings several times the
-measured medians (web LCP ~990 ms / JS ~53 KiB client-nav runtime with SSR
-first paint; CLI startup ~100 ms,
+`.pulse.json` budgets the deployed public pages (`/` home + `/login`, mobile,
+3 runs, committed baseline in `.pulse/baseline.json`) and, via four command
+actions (`scripts/cli-bench.mjs` suites), the full CLI surface — every
+command's `--help` and startup (`cli-help`), offline success paths
+(`cli-offline`), per-command error paths with asserted exit codes
+(`cli-errors`), and every `cli/dist` entry-chunk size (`cli-size`).
+`.pulse-self.json` is the actions-only config CI runs on every PR
+(`.github/workflows/pulse.yml`); the full web audit runs on push to `main`.
+Budgets are ceilings several times the measured medians (web LCP ~990 ms /
+JS ~53 KiB client-nav runtime with SSR first paint; CLI startup ~100 ms,
 `cli/dist` ~100 KiB at 0.2.0). Details, measured tables and update flow:
 [docs/benchmarks.md](docs/benchmarks.md).
 
