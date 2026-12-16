@@ -30,7 +30,7 @@ import {
 	statsFromAggregateRow,
 	STATS_WINDOW_DAYS
 } from '#lib/run-stats';
-import { normalizeHttpStatusCode } from '#lib/status-code';
+import { httpStatusCodeFromRun, normalizeHttpStatusCode } from '#lib/status-code';
 import type {
 	AuditActorKind,
 	AuditEvent,
@@ -78,6 +78,9 @@ interface JobRow {
 	last_status: string | null;
 	/** Absent (undefined) until migration 0007 is applied — normalize handles both. */
 	last_status_code?: number | null;
+	/** Fallback source when `last_status_code` is NULL (legacy/old-worker runs). */
+	latest_run_http_status_code?: number | null;
+	latest_run_stdout?: string | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -144,14 +147,26 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 		lastRunAt: r.last_run_at,
 		nextRunAt: r.next_run_at,
 		lastStatus: (r.last_status as JobStatus) ?? null,
-		lastStatusCode: normalizeHttpStatusCode(r.last_status_code),
+		lastStatusCode:
+			normalizeHttpStatusCode(r.last_status_code) ??
+			httpStatusCodeFromRun({
+				httpStatusCode: r.latest_run_http_status_code,
+				stdout: r.latest_run_stdout
+			}),
 		createdAt: r.created_at,
 		updatedAt: r.updated_at
 	};
 }
 
-const JOB_SELECT = `SELECT j.*, m.name AS machine_name FROM jobs j
-  LEFT JOIN machines m ON m.id = j.machine_id`;
+const JOB_SELECT = `SELECT j.*, m.name AS machine_name,
+    lr.http_status_code AS latest_run_http_status_code,
+    lr.stdout_truncated AS latest_run_stdout
+  FROM jobs j
+  LEFT JOIN machines m ON m.id = j.machine_id
+  LEFT JOIN runs lr ON lr.id = (
+    SELECT r.id FROM runs r WHERE r.job_id = j.id
+    ORDER BY r.started_at DESC, r.id DESC LIMIT 1
+  )`;
 
 /* ---------- runs: duration + statistics (pure seams in #lib/run-stats) ---------- */
 
@@ -174,7 +189,10 @@ function rowToRun(r: Record<string, unknown>): Run {
 		stdout: String(r['stdout_truncated'] ?? ''),
 		stderr: String(r['stderr_truncated'] ?? ''),
 		durationMs: runDurationMs(startedAt, finishedAt),
-		httpStatusCode: normalizeHttpStatusCode(r['http_status_code'])
+		httpStatusCode: httpStatusCodeFromRun({
+			httpStatusCode: r['http_status_code'],
+			stdout: r['stdout_truncated']
+		})
 	};
 }
 

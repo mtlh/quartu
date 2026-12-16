@@ -8,7 +8,8 @@ import type { JobStatus } from './types';
  * (1xx/3xx blue, 2xx green, 4xx amber, 5xx red) — except a failed run never
  * gets the success colour, since it may have failed on an expected-status or
  * body-prefix mismatch despite a 2xx response. Without a code (local jobs,
- * never run, or a network failure) colour follows `lastStatus` itself.
+ * never run, or a network failure) colour follows `lastStatus` itself. Legacy
+ * HTTP runs without the structured column fall back to parsing their stdout.
  * The text label always carries the meaning; colour is never the only signal.
  */
 export interface StatusBadge {
@@ -21,6 +22,29 @@ export interface StatusBadge {
 export function normalizeHttpStatusCode(value: unknown): number | null {
 	if (typeof value !== 'number' || !Number.isInteger(value)) return null;
 	return value >= 100 && value <= 599 ? value : null;
+}
+
+/**
+ * Extract the HTTP status code from an HTTP run's stdout, whose first line is
+ * `HTTP <code> <url>`. Needed for runs recorded before the structured
+ * `http_status_code` column existed (or while the cron Worker was older).
+ */
+export function parseHttpStatusCodeFromOutput(stdout: unknown): number | null {
+	if (typeof stdout !== 'string') return null;
+	const match = /^HTTP\s+(\d{3})(?:\s|$)/.exec(stdout);
+	if (!match) return null;
+	return normalizeHttpStatusCode(Number(match[1]));
+}
+
+/**
+ * Resolve a run's HTTP status code: prefer the stored column, then fall back
+ * to the legacy `HTTP <code>` line in stdout. Local runs have neither.
+ */
+export function httpStatusCodeFromRun(run: {
+	httpStatusCode?: unknown;
+	stdout?: unknown;
+}): number | null {
+	return normalizeHttpStatusCode(run.httpStatusCode) ?? parseHttpStatusCodeFromOutput(run.stdout);
 }
 
 function classForStatusCode(code: number): string {
