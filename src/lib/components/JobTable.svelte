@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { Job } from '#lib/types';
 
@@ -52,17 +53,11 @@
 							<span class="muted">{job.source}</span>
 						</td>
 						<td>
-							{#if !job.enabled}
-								<span class="badge off">disabled</span>
-							{:else if job.lastStatus === 'failed'}
-								<span class="badge failed">failed</span>
-							{:else if job.lastStatus === 'ok'}
-								<span class="badge ok">ok</span>
-							{:else if job.lastStatus === 'running'}
-								<span class="badge ok">running</span>
-							{:else}
-								<span class="badge">unknown</span>
-							{/if}
+							<StatusBadge
+								enabled={job.enabled}
+								status={job.lastStatus}
+								code={job.lastStatusCode}
+							/>
 						</td>
 						<td>
 							{#if job.enabled}

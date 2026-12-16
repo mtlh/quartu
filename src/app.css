@@ -3,9 +3,12 @@
  *
  * Principles:
  * - No gradients, shadows, or webfonts (paint- and load-free, 100-tier Lighthouse).
- * - Accent (burnt orange) is spent only where it carries meaning: focus ring,
- *   current-page marker, failures. Everything else is neutral zinc.
- * - Status is never colour alone: every badge pairs a dot with a text label.
+ * - Accent (burnt orange) is spent only where it carries meaning: focus ring
+ *   and the current-page marker. Everything else is neutral zinc — except
+ *   status badges, which are coloured by the last status code (green 2xx/ok,
+ *   blue 1xx/3xx/running, amber 4xx, red 5xx/failed; see status-code.ts).
+ * - Status is never colour alone: every badge pairs a dot with a text label
+ *   (and the numeric code, when one was recorded).
  * - Every text/background pairing meets WCAG AA contrast in both schemes.
  */
 :root {
@@ -18,6 +21,11 @@
 	--muted: #52525b;
 	--accent: #b33600; /* 6.1:1 on white; white on accent is also 6.1:1 */
 	--accent-hover: #8f2b00;
+	/* Status-badge colours (text on the 10% tint over --surface; all ≥4.5:1). */
+	--ok: #166534;
+	--warn: #92400e;
+	--danger: #b91c1c;
+	--info: #1d4ed8;
 	--btn-bg: #18181b;
 	--btn-bg-hover: #343439;
 	--btn-text: #ffffff;
@@ -46,6 +54,10 @@
 		--muted: #a1a1aa; /* 7.2:1 on surface */
 		--accent: #ff8a5c; /* 8.0:1 on surface; the light-scheme accent fails on dark */
 		--accent-hover: #ffa27a;
+		--ok: #4ade80;
+		--warn: #fbbf24;
+		--danger: #f87171;
+		--info: #60a5fa;
 		--btn-bg: #f4f4f5;
 		--btn-bg-hover: #dcdce0;
 		--btn-text: #09090b;
@@ -467,13 +479,30 @@ table.jobs time {
 	flex: none;
 }
 
+/* Colour = last status code class (status-code.ts); label always spells it out. */
 .badge.ok {
-	color: var(--text);
+	color: var(--ok);
+	border-color: color-mix(in srgb, var(--ok) 55%, var(--border-strong));
+	background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.badge.warn {
+	color: var(--warn);
+	border-color: color-mix(in srgb, var(--warn) 55%, var(--border-strong));
+	background: color-mix(in srgb, var(--warn) 10%, transparent);
 }
 
 .badge.failed {
-	color: var(--accent);
-	border-color: var(--accent);
+	color: var(--danger);
+	border-color: color-mix(in srgb, var(--danger) 55%, var(--border-strong));
+	background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.badge.info,
+.badge.running {
+	color: var(--info);
+	border-color: color-mix(in srgb, var(--info) 55%, var(--border-strong));
+	background: color-mix(in srgb, var(--info) 10%, transparent);
 }
 
 .badge.off::before {

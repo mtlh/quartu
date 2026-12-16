@@ -38,6 +38,7 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-180),
 		nextRunAt: iso(720),
 		lastStatus: 'ok',
+		lastStatusCode: null,
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
@@ -68,6 +69,7 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-60 * 20),
 		nextRunAt: iso(60 * 4),
 		lastStatus: 'failed',
+		lastStatusCode: null,
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
@@ -98,6 +100,7 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-60 * 24 * 9),
 		nextRunAt: null,
 		lastStatus: 'ok',
+		lastStatusCode: null,
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
@@ -128,6 +131,7 @@ export const demoJobs: Job[] = [
 		lastRunAt: null,
 		nextRunAt: iso(1),
 		lastStatus: 'unknown',
+		lastStatusCode: null,
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
@@ -158,6 +162,7 @@ export const demoJobs: Job[] = [
 		lastRunAt: iso(-15),
 		nextRunAt: iso(15),
 		lastStatus: 'ok',
+		lastStatusCode: 200,
 		headers: {},
 		timeoutMs: 60_000,
 		expectBodyPrefix: null,
@@ -181,7 +186,8 @@ export const demoRuns: Run[] = [
 		trigger: 'scheduled',
 		stdout: '',
 		stderr: '',
-		durationMs: 60_000
+		durationMs: 60_000,
+		httpStatusCode: null
 	},
 	{
 		id: 'demo-run-2',
@@ -193,7 +199,8 @@ export const demoRuns: Run[] = [
 		trigger: 'scheduled',
 		stdout: '',
 		stderr: '',
-		durationMs: 16 * 60_000
+		durationMs: 16 * 60_000,
+		httpStatusCode: null
 	}
 ];
 
@@ -212,7 +219,8 @@ for (let i = 0; i < 14; i++) {
 		trigger: 'scheduled',
 		stdout: '',
 		stderr: '',
-		durationMs: httpDurationMs
+		durationMs: httpDurationMs,
+		httpStatusCode: i === 9 ? 500 : 200
 	});
 	const backupDurationMs = (10 + ((i * 3) % 11)) * 60_000;
 	const backupStartMins = -((13 - i) * 1440 + 180);
@@ -226,6 +234,7 @@ for (let i = 0; i < 14; i++) {
 		trigger: 'scheduled',
 		stdout: '',
 		stderr: '',
-		durationMs: backupDurationMs
+		durationMs: backupDurationMs,
+		httpStatusCode: null
 	});
 }

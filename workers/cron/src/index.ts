@@ -13,6 +13,7 @@ import {
 	normalizeStoredExpectedStatus,
 	normalizeStoredHttpMethod
 } from '../../../src/lib/http-job.ts';
+import { normalizeHttpStatusCode } from '../../../src/lib/status-code.ts';
 
 interface Env {
 	DB: D1Database;
@@ -193,6 +194,7 @@ async function readBodyCapped(res: Response, limit: number): Promise<string> {
 async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 	const startedAt = now.toISOString();
 	let exitCode = 1;
+	let httpStatusCode: number | null = null;
 	let stdout = '';
 	let stderr = '';
 	try {
@@ -207,6 +209,7 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 				timeoutMs: jobTimeoutMs(job)
 			})
 		);
+		httpStatusCode = normalizeHttpStatusCode(res.status);
 		exitCode = isSuccessfulHttpStatus(res.status, expectedStatus) ? 0 : 1;
 		// HEAD responses and 204s have no body to read; skip the capped read
 		// (an expected body-prefix on such a job would then simply not match).
@@ -231,8 +234,8 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 	const finishedAt = new Date().toISOString();
 	const id = crypto.randomUUID();
 	await env.DB.prepare(
-		`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, trigger, stdout_truncated, stderr_truncated, created_at)
-		 VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)`
+		`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, http_status_code, trigger, stdout_truncated, stderr_truncated, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)`
 	)
 		.bind(
 			id,
@@ -240,6 +243,7 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 			startedAt,
 			finishedAt,
 			exitCode,
+			httpStatusCode,
 			stdout.slice(0, 8000),
 			stderr.slice(0, 8000),
 			finishedAt
@@ -247,9 +251,9 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 		.run();
 	const next = nextRun(job.cron_expr, job.timezone, now);
 	await env.DB.prepare(
-		'UPDATE jobs SET last_run_at = ?, last_status = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
+		'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
 	)
-		.bind(startedAt, exitCode === 0 ? 'ok' : 'failed', next, finishedAt, job.id)
+		.bind(startedAt, exitCode === 0 ? 'ok' : 'failed', httpStatusCode, next, finishedAt, job.id)
 		.run();
 	if (exitCode !== 0) {
 		await alert(env, {
@@ -258,6 +262,7 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 			jobName: job.name,
 			url: job.url,
 			exitCode,
+			httpStatusCode,
 			stderr,
 			at: finishedAt
 		});
