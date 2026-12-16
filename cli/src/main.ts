@@ -372,6 +372,16 @@ function fmtDate(d: string | null): string {
 	return Number.isNaN(date.getTime()) ? d : date.toLocaleString();
 }
 
+/** Success rate 0–1 as a whole percent; null → "—". */
+function fmtRate(rate: number | null): string {
+	return rate === null ? '—' : `${Math.round(rate * 100)}%`;
+}
+
+/** Duration in seconds with one decimal; null → "—". */
+function fmtSeconds(ms: number | null): string {
+	return ms === null ? '—' : `${(ms / 1000).toFixed(1)}s`;
+}
+
 function jobStatus(j: RegistryJob): string {
 	if (!j.enabled) return 'disabled';
 	return j.lastStatus ?? 'unknown';
@@ -1053,8 +1063,8 @@ export function createProgram(): Command {
 				);
 				if (stats) {
 					const o = stats.overview;
-					const rate = o.successRate === null ? '—' : `${Math.round(o.successRate * 100)}%`;
-					const avg = o.avgDurationMs === null ? '—' : `${(o.avgDurationMs / 1000).toFixed(1)}s avg`;
+					const rate = fmtRate(o.successRate);
+					const avg = o.avgDurationMs === null ? '—' : `${fmtSeconds(o.avgDurationMs)} avg`;
 					process.stdout.write(`Runs (last ${o.windowDays} days): ${o.runCount} · ${rate} success · ${avg}\n`);
 					for (const line of seriesTrendLines(stats.series, sparkline)) {
 						process.stdout.write(`${line}\n`);
@@ -1116,7 +1126,7 @@ export function createProgram(): Command {
 			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
 				await import('./config.js');
 			const { defaultStatePath, loadState } = await import('./state.js');
-			const { QuartuClient, sparkline } = await import('./client.js');
+			const { QuartuClient, REDACTED_HTTP_VALUE, sparkline } = await import('./client.js');
 			const config = tryLoadMachineConfig(opts.config);
 			if (config) {
 				const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
@@ -1143,7 +1153,9 @@ export function createProgram(): Command {
 						const headerNames = Object.keys(j.headers ?? {});
 						// Defensive redaction: server already masks values; never print them.
 						if (headerNames.length > 0)
-							process.stdout.write(`  Headers: ${headerNames.map((h) => `${h}: •••`).join(', ')}\n`);
+							process.stdout.write(
+								`  Headers: ${headerNames.map((h) => `${h}: ${REDACTED_HTTP_VALUE}`).join(', ')}\n`
+							);
 						if (j.expectBodyPrefix)
 							process.stdout.write(`  Expect body prefix: ${j.expectBodyPrefix}\n`);
 					}
@@ -1151,9 +1163,9 @@ export function createProgram(): Command {
 					process.stdout.write(`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`);
 					if (detail.stats) {
 						const s = detail.stats;
-						const rate = s.successRate === null ? '—' : `${Math.round(s.successRate * 100)}%`;
-						const avg = s.avgDurationMs === null ? '—' : `${(s.avgDurationMs / 1000).toFixed(1)}s`;
-						const max = s.maxDurationMs === null ? '—' : `${(s.maxDurationMs / 1000).toFixed(1)}s`;
+						const rate = fmtRate(s.successRate);
+						const avg = fmtSeconds(s.avgDurationMs);
+						const max = fmtSeconds(s.maxDurationMs);
 						process.stdout.write(`  Runs (last ${s.windowDays} days): ${s.runCount} · ${rate} success · avg ${avg} · max ${max}\n`);
 					}
 					for (const line of seriesTrendLines(detail.series, sparkline)) {
@@ -1349,8 +1361,14 @@ export function createProgram(): Command {
 		try {
 			const { ConfigError } = await import('./config.js');
 			const { cronValidationError, isValidTimeZone } = await import('./cron.js');
-			const { parseExpectStatusFlag, parseHeaderFlags, parseHttpBodyFlag, parseHttpMethodFlag } =
-				await import('./client.js');
+			const {
+				HTTP_TIMEOUT_MAX_MS,
+				HTTP_TIMEOUT_MIN_MS,
+				parseExpectStatusFlag,
+				parseHeaderFlags,
+				parseHttpBodyFlag,
+				parseHttpMethodFlag
+			} = await import('./client.js');
 			const cronError = cronValidationError(local.cron);
 			if (cronError) throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
 			const timezone = local.timezone ?? 'UTC';
@@ -1378,8 +1396,16 @@ export function createProgram(): Command {
 			let timeoutSeconds: number | undefined;
 			if (local.timeout !== undefined) {
 				timeoutSeconds = Number(local.timeout);
-				if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 300) {
-					throw new ConfigError(`Invalid --timeout value: ${local.timeout} (expected 1–300 seconds)`);
+				const minSeconds = HTTP_TIMEOUT_MIN_MS / 1000;
+				const maxSeconds = HTTP_TIMEOUT_MAX_MS / 1000;
+				if (
+					!Number.isFinite(timeoutSeconds) ||
+					timeoutSeconds < minSeconds ||
+					timeoutSeconds > maxSeconds
+				) {
+					throw new ConfigError(
+						`Invalid --timeout value: ${local.timeout} (expected ${minSeconds}–${maxSeconds} seconds)`
+					);
 				}
 			}
 			const client = await registryClient(opts);

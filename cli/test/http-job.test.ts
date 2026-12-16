@@ -5,6 +5,8 @@ import {
 	MAX_HTTP_BODY_BYTES,
 	normalizeStoredExpectedStatus,
 	normalizeStoredHttpMethod,
+	parseJobHeaders,
+	REDACTED_HTTP_VALUE,
 	redactedHttpBody,
 	validateHttpJob
 } from '../../src/lib/http-job.js';
@@ -147,10 +149,29 @@ describe('validateHttpJob: expected status', () => {
 	});
 });
 
+describe('stored headers parsing (shared by db.ts + cron Worker)', () => {
+	it('parses a stored headers object, keeping only string values', () => {
+		expect(parseJobHeaders(JSON.stringify({ 'X-A': '1', 'X-B': 'two' }))).toEqual({
+			'X-A': '1',
+			'X-B': 'two'
+		});
+		expect(parseJobHeaders(JSON.stringify({ 'X-A': 1, 'X-B': 'two', 'X-C': null }))).toEqual({
+			'X-B': 'two'
+		});
+	});
+
+	it('degrades malformed/absent/non-object JSON to {}', () => {
+		for (const raw of [undefined, null, '', '{not json', '[]', 'null', '"x"', '42']) {
+			expect(parseJobHeaders(raw), String(raw)).toEqual({});
+		}
+	});
+});
+
 describe('body redaction on read paths', () => {
 	it('redactedHttpBody masks any set body and never leaks content', () => {
 		const secret = '{"token":"sup3r-s3cret-body"}';
-		expect(redactedHttpBody(secret)).toBe('•••');
+		expect(REDACTED_HTTP_VALUE).toBe('•••');
+		expect(redactedHttpBody(secret)).toBe(REDACTED_HTTP_VALUE);
 		expect(redactedHttpBody(null)).toBeNull();
 		expect(redactedHttpBody(undefined)).toBeNull();
 		expect(redactedHttpBody('')).toBeNull();

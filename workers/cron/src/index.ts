@@ -9,10 +9,15 @@
 import { cronMatches, nextRun, sameWallMinute } from '../../../src/lib/cron.ts';
 import {
 	buildHttpRequestInit,
+	HTTP_TIMEOUT_DEFAULT_MS,
+	HTTP_TIMEOUT_MAX_MS,
+	HTTP_TIMEOUT_MIN_MS,
 	isSuccessfulHttpStatus,
 	normalizeStoredExpectedStatus,
-	normalizeStoredHttpMethod
+	normalizeStoredHttpMethod,
+	parseJobHeaders
 } from '../../../src/lib/http-job.ts';
+import { DAY_MS } from '../../../src/lib/run-series.ts';
 import { normalizeHttpStatusCode } from '../../../src/lib/status-code.ts';
 
 interface Env {
@@ -51,7 +56,7 @@ export async function pruneOldRuns(
 	now = new Date()
 ): Promise<number> {
 	if (retentionDays <= 0) return 0;
-	const cutoff = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
+	const cutoff = new Date(now.getTime() - retentionDays * DAY_MS).toISOString();
 	let deleted = 0;
 	for (let batch = 0; batch < RUN_RETENTION_MAX_BATCHES; batch++) {
 		const res = await db
@@ -128,32 +133,24 @@ interface DueJob {
 	expected_status: number | null;
 }
 
-const DEFAULT_TIMEOUT_MS = 60_000;
-const MIN_TIMEOUT_MS = 1_000;
-const MAX_TIMEOUT_MS = 300_000;
 const BODY_SNIPPET = 2000;
+/** Cap for persisted run output (matches the column convention elsewhere). */
+const RUN_OUTPUT_MAX_CHARS = 8000;
 
 function jobTimeoutMs(job: DueJob): number {
-	const ms = typeof job.timeout_ms === 'number' ? job.timeout_ms : DEFAULT_TIMEOUT_MS;
-	return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, ms));
+	const ms = typeof job.timeout_ms === 'number' ? job.timeout_ms : HTTP_TIMEOUT_DEFAULT_MS;
+	return Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(HTTP_TIMEOUT_MIN_MS, ms));
 }
 
+/** Stored headers via the shared parser; log (secret-free) when none are usable. */
 function jobHeaders(job: DueJob): Record<string, string> {
-	if (!job.headers) return {};
-	try {
-		const parsed: unknown = JSON.parse(job.headers);
-		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-		const out: Record<string, string> = {};
-		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-			if (typeof v === 'string') out[k] = v;
-		}
-		return out;
-	} catch {
+	const headers = parseJobHeaders(job.headers);
+	if (job.headers && job.headers.trim() !== '{}' && Object.keys(headers).length === 0) {
 		console.error(
-			`quartu-cron: job ${job.name} (${job.id}) has invalid stored headers; sending none`
+			`quartu-cron: job ${job.name} (${job.id}) has no usable stored headers; sending none`
 		);
-		return {};
 	}
+	return headers;
 }
 
 async function alert(env: Env, payload: Record<string, unknown>): Promise<void> {
@@ -244,8 +241,8 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 			finishedAt,
 			exitCode,
 			httpStatusCode,
-			stdout.slice(0, 8000),
-			stderr.slice(0, 8000),
+			stdout.slice(0, RUN_OUTPUT_MAX_CHARS),
+			stderr.slice(0, RUN_OUTPUT_MAX_CHARS),
 			finishedAt
 		)
 		.run();

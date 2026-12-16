@@ -27,6 +27,7 @@ export interface ExportJob {
 	lastRunAt?: string | null;
 	nextRunAt?: string | null;
 	lastStatus?: string | null;
+	lastStatusCode?: number | null;
 	commandFingerprint?: string | null;
 	url?: string | null;
 	timeoutMs?: number;
@@ -102,6 +103,7 @@ function toExportJob(raw: unknown, index: number): ExportJob {
 	if (typeof raw['timeoutSeconds'] === 'number') job.timeoutSeconds = raw['timeoutSeconds'] as number;
 	if (typeof raw['method'] === 'string') job.method = raw['method'] as string;
 	if (typeof raw['expectedStatus'] === 'number') job.expectedStatus = raw['expectedStatus'] as number;
+	if (typeof raw['lastStatusCode'] === 'number') job.lastStatusCode = raw['lastStatusCode'] as number;
 	if (raw['bodySet'] === true) job.bodySet = true;
 	// A `body` field in a hand-edited export is dropped here (never parsed,
 	// never serialised, never sent) — bodies are re-supplied on import.

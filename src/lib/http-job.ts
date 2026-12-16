@@ -1,4 +1,4 @@
-import { cronValidationError } from './cron';
+import { cronValidationError, isValidTimeZone } from './cron-parse';
 
 /**
  * Pure HTTP-job validation + execution helpers, shared by the web/server
@@ -23,7 +23,24 @@ export const HTTP_TIMEOUT_DEFAULT_MS = 60_000;
 export const HTTP_TIMEOUT_MIN_MS = 1_000;
 export const HTTP_TIMEOUT_MAX_MS = 300_000;
 
-const REDACTED = '•••';
+/** Placeholder shown wherever a header value / request body is redacted on a read path. */
+export const REDACTED_HTTP_VALUE = '•••';
+
+/** Parse a stored headers JSON string; malformed/absent/non-object becomes {}. */
+export function parseJobHeaders(raw: string | null | undefined): Record<string, string> {
+	if (!raw) return {};
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+		const out: Record<string, string> = {};
+		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+			if (typeof v === 'string') out[k] = v;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
 
 /** Stored/legacy method values degrade to GET (back-compat for pre-migration rows). */
 export function normalizeStoredHttpMethod(raw: unknown): HttpMethod {
@@ -70,7 +87,7 @@ export function isSuccessfulHttpStatus(
  * Only the cron Worker reads the raw value from D1.
  */
 export function redactedHttpBody(raw: string | null | undefined): string | null {
-	return raw ? REDACTED : null;
+	return raw ? REDACTED_HTTP_VALUE : null;
 }
 
 /**
@@ -298,9 +315,7 @@ export function validateHttpJob(input: {
 	if (cronError) {
 		return { error: `Invalid cron expression: ${cronExpr} — ${cronError}` };
 	}
-	try {
-		new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-	} catch {
+	if (!isValidTimeZone(timezone)) {
 		return { error: `Unknown timezone: ${timezone}` };
 	}
 	return {

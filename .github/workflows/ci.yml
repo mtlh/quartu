@@ -37,5 +37,18 @@ jobs:
       - name: Type-check
         run: npm run check
 
+      # Tests previously ran only at release time; gate PRs on both suites.
+      # (Root `npm ci` above already ran `svelte-kit sync`, which the CLI
+      # suite needs to transform src/lib imports.)
+      - name: Test (web)
+        run: npm test
+
+      - name: Test (CLI)
+        run: |
+          npm --prefix cli ci
+          npm --prefix cli test
+          npm --prefix cli run typecheck
+          npm --prefix cli run build
+
       - name: Build
         run: npm run build

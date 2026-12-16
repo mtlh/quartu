@@ -1,4 +1,4 @@
-import { hashToken, SESSION_MAX_AGE } from './auth';
+import { hashToken, randomHex, SESSION_MAX_AGE } from './auth';
 import type { Db } from './db';
 
 export async function createSession(
@@ -6,9 +6,7 @@ export async function createSession(
 	label: string,
 	authMethod: string
 ): Promise<string> {
-	const raw = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
-		b.toString(16).padStart(2, '0')
-	).join('');
+	const raw = randomHex(32);
 	const now = new Date();
 	const expires = new Date(now.getTime() + SESSION_MAX_AGE * 1000);
 	await db

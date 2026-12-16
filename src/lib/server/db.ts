@@ -4,6 +4,8 @@ import {
 	HTTP_TIMEOUT_DEFAULT_MS,
 	HTTP_TIMEOUT_MAX_MS,
 	HTTP_TIMEOUT_MIN_MS,
+	parseJobHeaders,
+	REDACTED_HTTP_VALUE,
 	normalizeStoredExpectedStatus,
 	normalizeStoredHttpMethod,
 	redactedHttpBody,
@@ -12,6 +14,7 @@ import {
 import type { HttpJobInput } from '#lib/http-job';
 import {
 	computeRunSeries,
+	DAY_MS,
 	emptySeriesBuckets,
 	normalizeSeriesOptions,
 	seriesFromAggregateRows,
@@ -19,6 +22,14 @@ import {
 	type RunSeriesAggregateRow,
 	type RunSeriesOptions
 } from '#lib/run-series';
+import {
+	clampStatsDays,
+	computeRunStats,
+	emptyRunStats,
+	runDurationMs,
+	statsFromAggregateRow,
+	STATS_WINDOW_DAYS
+} from '#lib/run-stats';
 import { normalizeHttpStatusCode } from '#lib/status-code';
 import type {
 	AuditActorKind,
@@ -83,23 +94,6 @@ export {
 	validateHttpJob
 } from '#lib/http-job';
 export type { HttpJobInput, HttpMethod, ValidatedHttpJob } from '#lib/http-job';
-const REDACTED = '•••';
-
-/** Parse the stored headers JSON; malformed/absent becomes {}. Internal only. */
-export function parseJobHeaders(raw: string | null | undefined): Record<string, string> {
-	if (!raw) return {};
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-		const out: Record<string, string> = {};
-		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-			if (typeof v === 'string') out[k] = v;
-		}
-		return out;
-	} catch {
-		return {};
-	}
-}
 
 /**
  * Map a DB row to the API/UI Job shape. Header VALUES and the request BODY
@@ -119,7 +113,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 	const headers =
 		opts.redactHeaders === false
 			? rawHeaders
-			: Object.fromEntries(Object.keys(rawHeaders).map((k) => [k, REDACTED]));
+			: Object.fromEntries(Object.keys(rawHeaders).map((k) => [k, REDACTED_HTTP_VALUE]));
 	return {
 		id: r.id,
 		name: r.name,
@@ -159,20 +153,11 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 const JOB_SELECT = `SELECT j.*, m.name AS machine_name FROM jobs j
   LEFT JOIN machines m ON m.id = j.machine_id`;
 
-/* ---------- runs: duration + statistics (pure seams, SQL feeds the same shapes) ---------- */
+/* ---------- runs: duration + statistics (pure seams in #lib/run-stats) ---------- */
 
-export const STATS_WINDOW_DAYS = 30;
-
-/** finishedAt − startedAt in ms; null when either bound is missing/unparseable/negative. */
-export function runDurationMs(
-	startedAt: string,
-	finishedAt: string | null | undefined
-): number | null {
-	if (!finishedAt) return null;
-	const start = new Date(startedAt).getTime();
-	const finish = new Date(finishedAt).getTime();
-	if (Number.isNaN(start) || Number.isNaN(finish) || finish < start) return null;
-	return finish - start;
+/** ISO cutoff instant for the trailing `days` window used by the stats queries. */
+function cutoffIso(days: number): string {
+	return new Date(Date.now() - days * DAY_MS).toISOString();
 }
 
 function rowToRun(r: Record<string, unknown>): Run {
@@ -193,78 +178,16 @@ function rowToRun(r: Record<string, unknown>): Run {
 	};
 }
 
-export function emptyRunStats(windowDays: number): RunStats {
-	return {
-		windowDays,
-		runCount: 0,
-		successCount: 0,
-		failureCount: 0,
-		successRate: null,
-		avgDurationMs: null,
-		maxDurationMs: null
-	};
-}
-
-/**
- * Aggregate stats from in-memory runs (demo mode; the same definition the SQL
- * aggregates use): runs started within the trailing window, exit 0 = success,
- * any other recorded exit code = failure, duration from finished−started.
- */
-export function computeRunStats(
-	runs: Pick<Run, 'startedAt' | 'finishedAt' | 'exitCode' | 'durationMs'>[],
-	windowDays: number = STATS_WINDOW_DAYS,
-	now = new Date()
-): RunStats {
-	const stats = emptyRunStats(windowDays);
-	const cutoff = now.getTime() - windowDays * 86_400_000;
-	let durationSum = 0;
-	let durationCount = 0;
-	for (const r of runs) {
-		const started = new Date(r.startedAt).getTime();
-		if (Number.isNaN(started) || started < cutoff) continue;
-		stats.runCount++;
-		if (r.exitCode === 0) stats.successCount++;
-		else if (r.exitCode !== null && r.exitCode !== undefined) stats.failureCount++;
-		const duration = r.durationMs ?? runDurationMs(r.startedAt, r.finishedAt);
-		if (duration !== null) {
-			durationSum += duration;
-			durationCount++;
-			stats.maxDurationMs = Math.max(stats.maxDurationMs ?? 0, duration);
-		}
-	}
-	const exited = stats.successCount + stats.failureCount;
-	stats.successRate = exited > 0 ? stats.successCount / exited : null;
-	stats.avgDurationMs = durationCount > 0 ? Math.round(durationSum / durationCount) : null;
-	if (stats.maxDurationMs !== null) stats.maxDurationMs = Math.round(stats.maxDurationMs);
-	return stats;
-}
-
-/** Map one SQL aggregate row (see getRunStats) onto RunStats. */
-export function statsFromAggregateRow(
-	row: Record<string, unknown> | null | undefined,
-	windowDays: number
-): RunStats {
-	const stats = emptyRunStats(windowDays);
-	if (!row) return stats;
-	stats.runCount = Number(row['run_count'] ?? 0) || 0;
-	stats.successCount = Number(row['success_count'] ?? 0) || 0;
-	stats.failureCount = Number(row['failure_count'] ?? 0) || 0;
-	const exited = Number(row['exited_count'] ?? stats.successCount + stats.failureCount) || 0;
-	stats.successRate = exited > 0 ? stats.successCount / exited : null;
-	const avg = row['avg_duration_ms'];
-	const max = row['max_duration_ms'];
-	stats.avgDurationMs = typeof avg === 'number' && Number.isFinite(avg) ? Math.round(avg) : null;
-	stats.maxDurationMs = typeof max === 'number' && Number.isFinite(max) ? Math.round(max) : null;
-	return stats;
-}
+// Pure stats shapes (emptyRunStats/computeRunStats/statsFromAggregateRow) live
+// in #lib/run-stats; imported above and used by the SQL queries below.
 
 const STATS_AGGREGATE = `
   COUNT(*) AS run_count,
   COALESCE(SUM(CASE WHEN exit_code = 0 THEN 1 ELSE 0 END), 0) AS success_count,
   COALESCE(SUM(CASE WHEN exit_code IS NOT NULL AND exit_code != 0 THEN 1 ELSE 0 END), 0) AS failure_count,
   COALESCE(SUM(CASE WHEN exit_code IS NOT NULL THEN 1 ELSE 0 END), 0) AS exited_count,
-  AVG(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 END) AS avg_duration_ms,
-  MAX(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * 86400000 END) AS max_duration_ms`;
+  AVG(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * ${DAY_MS} END) AS avg_duration_ms,
+  MAX(CASE WHEN finished_at IS NOT NULL THEN (julianday(finished_at) - julianday(started_at)) * ${DAY_MS} END) AS max_duration_ms`;
 
 /** Run statistics over the trailing `days` window (default 30), optionally for one job. */
 export async function getRunStats(
@@ -272,7 +195,7 @@ export async function getRunStats(
 	opts: { jobId?: string; days?: number } = {}
 ): Promise<RunStats> {
 	const days = clampStatsDays(opts.days);
-	const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+	const cutoff = cutoffIso(days);
 	const where = opts.jobId ? ' WHERE job_id = ? AND started_at >= ?' : ' WHERE started_at >= ?';
 	const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
 	const row = await db
@@ -288,7 +211,7 @@ export async function listJobRunStats(
 	days: number = STATS_WINDOW_DAYS
 ): Promise<Record<string, RunStats>> {
 	const windowDays = clampStatsDays(days);
-	const cutoff = new Date(Date.now() - windowDays * 86_400_000).toISOString();
+	const cutoff = cutoffIso(windowDays);
 	const res = await db
 		.prepare(`SELECT job_id, ${STATS_AGGREGATE} FROM runs WHERE started_at >= ? GROUP BY job_id`)
 		.bind(cutoff)
@@ -310,7 +233,7 @@ export async function getRunSeries(
 	opts: { jobId?: string; days?: number; bucket?: RunSeriesOptions['bucket'] } = {}
 ): Promise<RunSeries> {
 	const { days, bucket } = normalizeSeriesOptions(opts);
-	const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+	const cutoff = cutoffIso(days);
 	const bucketExpr =
 		bucket === 'hour'
 			? "strftime('%Y-%m-%dT%H:00:00.000Z', started_at)"
@@ -339,11 +262,6 @@ export async function getRunSeries(
 export function emptyRunSeries(opts: RunSeriesOptions = {}): RunSeries {
 	const { days, bucket, now } = normalizeSeriesOptions(opts);
 	return { bucket, windowDays: days, buckets: emptySeriesBuckets(days, bucket, now) };
-}
-
-function clampStatsDays(days: number | undefined): number {
-	if (days === undefined || !Number.isFinite(days)) return STATS_WINDOW_DAYS;
-	return Math.min(3650, Math.max(1, Math.floor(days)));
 }
 
 /* ---------- audit trail (secret-free by construction) ---------- */
@@ -432,6 +350,19 @@ function online(lastSeenAt: string | null): boolean {
 	return Date.now() - new Date(lastSeenAt).getTime() < 15 * 60_000;
 }
 
+function rowToMachine(m: Record<string, unknown>): Machine {
+	const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
+	return {
+		id: String(m['id']),
+		name: String(m['name']),
+		os: String(m['os'] ?? ''),
+		cliVersion: String(m['cli_version'] ?? ''),
+		lastSeenAt,
+		createdAt: String(m['created_at'] ?? ''),
+		online: online(lastSeenAt)
+	};
+}
+
 export async function loadDashboard(
 	db: Db,
 	target?: string,
@@ -478,18 +409,7 @@ export async function loadDashboard(
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
 		const runs: Run[] = (runsRes.results ?? []).map(rowToRun);
-		const machines: Machine[] = (machRes.results ?? []).map((m) => {
-			const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
-			return {
-				id: String(m['id']),
-				name: String(m['name']),
-				os: String(m['os'] ?? ''),
-				cliVersion: String(m['cli_version'] ?? ''),
-				lastSeenAt,
-				createdAt: String(m['created_at'] ?? ''),
-				online: online(lastSeenAt)
-			};
-		});
+		const machines: Machine[] = (machRes.results ?? []).map(rowToMachine);
 		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats, series };
 	} catch (err) {
 		console.error('loadDashboard failed, falling back to demo data:', err);
@@ -580,18 +500,7 @@ export async function listMachines(db: D1Database): Promise<Machine[]> {
 	const machRes = await db
 		.prepare('SELECT * FROM machines ORDER BY name')
 		.all<Record<string, unknown>>();
-	return (machRes.results ?? []).map((m) => {
-		const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
-		return {
-			id: String(m['id']),
-			name: String(m['name']),
-			os: String(m['os'] ?? ''),
-			cliVersion: String(m['cli_version'] ?? ''),
-			lastSeenAt,
-			createdAt: String(m['created_at'] ?? ''),
-			online: online(lastSeenAt)
-		};
-	});
+	return (machRes.results ?? []).map(rowToMachine);
 }
 
 /* ---------- HTTP jobs (web /cloud form + CLI add-http, same code path) ---------- */

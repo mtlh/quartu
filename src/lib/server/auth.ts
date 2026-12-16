@@ -49,10 +49,15 @@ export function safeEqual(a: string, b: string): boolean {
 	return diff === 0;
 }
 
+/** Lowercase hex encoding of `bytes` cryptographically random bytes. */
+export function randomHex(bytes: number): string {
+	return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) =>
+		b.toString(16).padStart(2, '0')
+	).join('');
+}
+
 export function newToken(prefix = 'qt'): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(24));
-	const body = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-	return `${prefix}_${body}`;
+	return `${prefix}_${randomHex(24)}`;
 }
 
 export function bearerToken(request: Request): string | null {
