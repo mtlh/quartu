@@ -3,8 +3,8 @@
  * Benchmarks the Quartu CLI itself: startup paths and bundle size.
  *
  * Adapted from pulse-audit's scripts/cli-bench.mjs — this is the payload of
- * the `cli-*` command actions in .pulse.json / .pulse-self.json, so
- * `pulse audit` verifies every Quartu command stays fast, not just the
+ * the `cli-*` command actions in .pulse.json, so `pulse audit` verifies every
+ * Quartu command stays fast, not just the
  * entry point. Each case runs once as a discarded warm-up, then --samples
  * times (per-case `samples` overrides the default for slow OS probes);
  * the median process wall time is reported. When
