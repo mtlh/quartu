@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import RunBadge from '#lib/components/RunBadge.svelte';
 	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
+	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -77,7 +79,7 @@
 		<dt>Machine</dt>
 		<dd>{job.machineName ?? '— (cloud)'}</dd>
 		<dt>Last status</dt>
-		<dd>{job.lastStatus ?? 'unknown'}</dd>
+		<dd><StatusBadge enabled={job.enabled} status={job.lastStatus} code={job.lastStatusCode} /></dd>
 		{#if data.stats}
 			<dt>Runs (last {data.stats.windowDays} days)</dt>
 			<dd>
@@ -162,7 +164,7 @@
 								<time datetime={dateTimeAttr(run.startedAt)}>{formatDateTime(run.startedAt)}</time>
 							</td>
 							<td>{run.trigger}</td>
-							<td>{run.exitCode ?? '—'}</td>
+							<td><RunBadge {run} /></td>
 							<td class="mono">{formatDurationMs(run.durationMs)}</td>
 							<td>
 								{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}

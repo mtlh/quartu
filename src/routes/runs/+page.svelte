@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import RunBadge from '#lib/components/RunBadge.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs } from '#lib/format';
 	import type { PageProps } from './$types';
 
@@ -43,13 +44,7 @@
 							<td>
 								<time datetime={dateTimeAttr(run.startedAt)}>{formatDateTime(run.startedAt)}</time>
 							</td>
-							<td>
-								{#if run.exitCode === 0}<span class="badge ok">exit 0</span>
-								{:else if run.exitCode !== null}<span class="badge failed">
-										exit {run.exitCode}
-									</span>
-								{:else}—{/if}
-							</td>
+							<td><RunBadge {run} /></td>
 							<td class="mono">{formatDurationMs(run.durationMs)}</td>
 							<td>{run.trigger}</td>
 						</tr>

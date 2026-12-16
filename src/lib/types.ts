@@ -47,6 +47,11 @@ export interface Job {
 	lastRunAt: string | null;
 	nextRunAt: string | null;
 	lastStatus: JobStatus;
+	/**
+	 * HTTP status code received by the last HTTP run (100–599), or null for
+	 * local jobs / runs that never got a response. Drives the status colour.
+	 */
+	lastStatusCode: number | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -63,6 +68,8 @@ export interface Run {
 	stderr: string;
 	/** finishedAt − startedAt in ms, or null when either bound is missing/unparseable. */
 	durationMs: number | null;
+	/** HTTP status code the run received (HTTP jobs only); null for local runs / no response. */
+	httpStatusCode: number | null;
 }
 
 /** Aggregates over a stated trailing window (default 30 days). successRate is 0–1. */

@@ -19,6 +19,7 @@ import {
 	type RunSeriesAggregateRow,
 	type RunSeriesOptions
 } from '#lib/run-series';
+import { normalizeHttpStatusCode } from '#lib/status-code';
 import type {
 	AuditActorKind,
 	AuditEvent,
@@ -64,6 +65,8 @@ interface JobRow {
 	last_run_at: string | null;
 	next_run_at: string | null;
 	last_status: string | null;
+	/** Absent (undefined) until migration 0007 is applied — normalize handles both. */
+	last_status_code?: number | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -147,6 +150,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 		lastRunAt: r.last_run_at,
 		nextRunAt: r.next_run_at,
 		lastStatus: (r.last_status as JobStatus) ?? null,
+		lastStatusCode: normalizeHttpStatusCode(r.last_status_code),
 		createdAt: r.created_at,
 		updatedAt: r.updated_at
 	};
@@ -184,7 +188,8 @@ function rowToRun(r: Record<string, unknown>): Run {
 		trigger: String(r['trigger'] ?? 'scheduled'),
 		stdout: String(r['stdout_truncated'] ?? ''),
 		stderr: String(r['stderr_truncated'] ?? ''),
-		durationMs: runDurationMs(startedAt, finishedAt)
+		durationMs: runDurationMs(startedAt, finishedAt),
+		httpStatusCode: normalizeHttpStatusCode(r['http_status_code'])
 	};
 }
 
@@ -1145,7 +1150,7 @@ export async function syncJobs(
 				db
 					.prepare(
 						`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command='', command_fingerprint=?, url=?, cwd=NULL,
-						 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, updated_at=? WHERE id=?`
+						 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, last_status_code=NULL, updated_at=? WHERE id=?`
 					)
 					.bind(
 						job.name,
@@ -1383,7 +1388,10 @@ export async function recordRun(
 				now
 			),
 		db
-			.prepare('UPDATE jobs SET last_run_at = ?, last_status = ?, updated_at = ? WHERE id = ?')
+			// Local runs have no HTTP status — clear any stale code from an earlier HTTP run.
+			.prepare(
+				'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = NULL, updated_at = ? WHERE id = ?'
+			)
 			.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
 	]);
 	return id;
@@ -1408,6 +1416,8 @@ export interface ExportJob {
 	lastRunAt: string | null;
 	nextRunAt: string | null;
 	lastStatus: JobStatus;
+	/** HTTP status code of the last HTTP run, or null (local jobs / no response yet). */
+	lastStatusCode: number | null;
 	createdAt: string;
 	updatedAt: string;
 	/** Local jobs: SHA-256 of the command (the only command data that exists server-side). */
@@ -1475,6 +1485,7 @@ export async function buildRegistryExport(
 			lastRunAt: j.lastRunAt,
 			nextRunAt: j.nextRunAt,
 			lastStatus: j.lastStatus,
+			lastStatusCode: j.lastStatusCode,
 			createdAt: j.createdAt,
 			updatedAt: j.updatedAt,
 			commandFingerprint: j.commandFingerprint,
