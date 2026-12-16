@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { jobStatusBadge, normalizeHttpStatusCode, runStatusBadge } from './status-code.ts';
+import {
+	httpStatusCodeFromRun,
+	jobStatusBadge,
+	normalizeHttpStatusCode,
+	parseHttpStatusCodeFromOutput,
+	runStatusBadge
+} from './status-code.ts';
 
 describe('normalizeHttpStatusCode', () => {
 	it('accepts integer codes in 100–599', () => {
@@ -13,6 +19,29 @@ describe('normalizeHttpStatusCode', () => {
 		for (const bad of [null, undefined, '200', 99, 600, 200.5, NaN]) {
 			assert.equal(normalizeHttpStatusCode(bad), null);
 		}
+	});
+});
+
+describe('parseHttpStatusCodeFromOutput', () => {
+	it('parses the code from an HTTP run stdout first line', () => {
+		assert.equal(parseHttpStatusCodeFromOutput('HTTP 200 https://example.com'), 200);
+		assert.equal(parseHttpStatusCodeFromOutput('HTTP 503\nbody'), 503);
+		assert.equal(parseHttpStatusCodeFromOutput('HTTP 404'), 404);
+	});
+
+	it('rejects output without a valid HTTP code line', () => {
+		for (const out of [null, undefined, '', 'ok', 'HTTP 99 x', 'HTTP 600 x', 'x HTTP 200']) {
+			assert.equal(parseHttpStatusCodeFromOutput(out), null);
+		}
+	});
+});
+
+describe('httpStatusCodeFromRun', () => {
+	it('prefers the stored column and falls back to stdout', () => {
+		assert.equal(httpStatusCodeFromRun({ httpStatusCode: 201, stdout: 'HTTP 500 x' }), 201);
+		assert.equal(httpStatusCodeFromRun({ httpStatusCode: null, stdout: 'HTTP 200 x' }), 200);
+		assert.equal(httpStatusCodeFromRun({ httpStatusCode: undefined, stdout: 'HTTP 404' }), 404);
+		assert.equal(httpStatusCodeFromRun({ httpStatusCode: null, stdout: '' }), null);
 	});
 });
 
