@@ -269,6 +269,9 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Run series data">
 			<table class="jobs">
+				<colgroup class="cg-series">
+					<col /><col /><col /><col /><col />
+				</colgroup>
 				<caption class="visually-hidden">
 					Runs per {series.bucket} over {windowPhrase}
 				</caption>

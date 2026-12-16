@@ -24,6 +24,16 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="table-wrap" tabindex="0" role="region" aria-label={caption}>
 		<table class="jobs">
+			<!-- Column widths for table-layout: fixed (see app.css). Status
+			     keeps ≥14% so its nowrap badge fits at the 42rem minimum. -->
+			<colgroup class="cg-jobtable">
+				<col />
+				<col />
+				<col />
+				<col />
+				<col />
+				<col />
+			</colgroup>
 			<caption class="visually-hidden">{caption}</caption>
 			<thead>
 				<tr>

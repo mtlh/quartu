@@ -32,7 +32,11 @@
 	     straight on the cron list, and a failed submit re-opens it. The
 	     form itself is enhanced (no full-page reload) when JS is available. -->
 <details class="create-details" open={!!form?.error}>
-	<summary class="create-toggle" aria-label="Toggle new HTTP job form">
+	<!-- No aria-label: the accessible name must contain the visible text
+	     ("Cloud jobs + New HTTP job"), or voice-control users cannot
+	     match it by speaking the visible text (WCAG 2.5.3;
+	     Lighthouse label-content-name-mismatch). -->
+	<summary class="create-toggle">
 		<h2>Cloud jobs</h2>
 		<span class="btn create-toggle-btn" aria-hidden="true">
 			<span class="when-closed">+ New HTTP job</span>
@@ -51,8 +55,8 @@
 		<div class="form-group">
 			<h3 class="form-group-title">Destination</h3>
 			<div class="job-form-grid">
-				<label class="field field--name" for="job-name">
-					<span class="field-head">Name</span>
+				<div class="field field--name">
+					<label for="job-name"><span class="field-head">Name</span></label>
 					<input
 						class="text"
 						id="job-name"
@@ -65,9 +69,9 @@
 					<span class="field-help" id="job-name-help">
 						An existing job with this name is updated, not duplicated.
 					</span>
-				</label>
-				<label class="field field--url" for="job-url">
-					<span class="field-head">URL</span>
+				</div>
+				<div class="field field--url">
+					<label for="job-url"><span class="field-head">URL</span></label>
 					<input
 						class="text"
 						id="job-url"
@@ -83,15 +87,15 @@
 					<span class="field-help" id="job-url-help">
 						Fetched on every fire. Must use <code>https://</code> when headers or a body are set.
 					</span>
-				</label>
+				</div>
 			</div>
 		</div>
 
 		<div class="form-group">
 			<h3 class="form-group-title">Schedule</h3>
 			<div class="job-form-grid">
-				<label class="field field--cron" for="job-cron">
-					<span class="field-head">Cron</span>
+				<div class="field field--cron">
+					<label for="job-cron"><span class="field-head">Cron</span></label>
 					<input
 						class="text mono"
 						id="job-cron"
@@ -108,9 +112,11 @@
 						<code>L</code>/<code>W</code>/<code>#</code> specials supported; seconds/year forms are not
 						(1-minute execution).
 					</span>
-				</label>
-				<label class="field field--tz" for="job-timezone">
-					<span class="field-head">Timezone <span class="field-opt">Optional</span></span>
+				</div>
+				<div class="field field--tz">
+					<label for="job-timezone">
+						<span class="field-head">Timezone <span class="field-opt">Optional</span></span>
+					</label>
 					<input
 						class="text mono"
 						id="job-timezone"
@@ -131,9 +137,11 @@
 						<option value="Australia/Sydney"></option>
 					</datalist>
 					<span class="field-help" id="job-timezone-help">IANA name, e.g. Europe/London.</span>
-				</label>
-				<label class="field field--timeout" for="job-timeout">
-					<span class="field-head">Timeout <span class="field-opt">Optional</span></span>
+				</div>
+				<div class="field field--timeout">
+					<label for="job-timeout">
+						<span class="field-head">Timeout <span class="field-opt">Optional</span></span>
+					</label>
 					<input
 						class="text mono"
 						id="job-timeout"
@@ -145,15 +153,15 @@
 						aria-describedby="job-timeout-help"
 					/>
 					<span class="field-help" id="job-timeout-help">Seconds, 1–300. Default 60.</span>
-				</label>
+				</div>
 			</div>
 		</div>
 
 		<div class="form-group">
 			<h3 class="form-group-title">Request</h3>
 			<div class="job-form-grid">
-				<label class="field field--method" for="job-method">
-					<span class="field-head">Method</span>
+				<div class="field field--method">
+					<label for="job-method"><span class="field-head">Method</span></label>
 					<select
 						class="text mono"
 						id="job-method"
@@ -170,9 +178,11 @@
 					<span class="field-help" id="job-method-help">
 						Default GET (a plain fetch, as before).
 					</span>
-				</label>
-				<label class="field field--expected-status" for="job-expected-status">
-					<span class="field-head">Expected status <span class="field-opt">Optional</span></span>
+				</div>
+				<div class="field field--expected-status">
+					<label for="job-expected-status">
+						<span class="field-head">Expected status <span class="field-opt">Optional</span></span>
+					</label>
 					<input
 						class="text mono"
 						id="job-expected-status"
@@ -186,9 +196,11 @@
 					<span class="field-help" id="job-expected-status-help">
 						Exact status that counts as success. Default: any 2xx/3xx.
 					</span>
-				</label>
-				<label class="field field--body" for="job-body">
-					<span class="field-head">Request body <span class="field-opt">Optional</span></span>
+				</div>
+				<div class="field field--body">
+					<label for="job-body">
+						<span class="field-head">Request body <span class="field-opt">Optional</span></span>
+					</label>
 					<textarea
 						class="text mono"
 						id="job-body"
@@ -201,17 +213,19 @@
 						Sent as-is (POST/PUT/PATCH/DELETE only, max 16 KiB). Set Content-Type via headers below.
 						Stored but never shown; HTTPS only.
 					</span>
-				</label>
+				</div>
 			</div>
 		</div>
 
 		<div class="form-group">
 			<h3 class="form-group-title">Checks &amp; headers</h3>
 			<div class="job-form-grid">
-				<label class="field field--prefix" for="job-prefix">
-					<span class="field-head">
-						Expect body prefix <span class="field-opt">Optional</span>
-					</span>
+				<div class="field field--prefix">
+					<label for="job-prefix">
+						<span class="field-head">
+							Expect body prefix <span class="field-opt">Optional</span>
+						</span>
+					</label>
 					<input
 						class="text mono"
 						id="job-prefix"
@@ -224,9 +238,11 @@
 					<span class="field-help" id="job-prefix-help">
 						Response body must start with this text, or the run fails.
 					</span>
-				</label>
-				<label class="field field--headers" for="job-headers">
-					<span class="field-head">Headers <span class="field-opt">Optional</span></span>
+				</div>
+				<div class="field field--headers">
+					<label for="job-headers">
+						<span class="field-head">Headers <span class="field-opt">Optional</span></span>
+					</label>
 					<textarea
 						class="text mono"
 						id="job-headers"
@@ -238,7 +254,7 @@
 					<span class="field-help" id="job-headers-help">
 						One <code>Name: value</code> per line. Values are stored but never shown; HTTPS only.
 					</span>
-				</label>
+				</div>
 			</div>
 		</div>
 

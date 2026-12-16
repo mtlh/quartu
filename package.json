@@ -22,6 +22,7 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"pulse": "pulse",
+		"lighthouse:audit": "node scripts/lighthouse-audit.mjs",
 		"prebench:cli": "npm --prefix cli run build",
 		"bench:cli": "node scripts/cli-bench.mjs",
 		"gen": "wrangler types --include-main-module false"
@@ -37,6 +38,7 @@
 		"eslint-config-prettier": "^10.2.0",
 		"eslint-plugin-svelte": "^3.24.1",
 		"globals": "^17.15.0",
+		"lighthouse": "^13.8.0",
 		"prettier": "^3.10.3",
 		"prettier-plugin-svelte": "^4.2.0",
 		"svelte": "^5.61.1",

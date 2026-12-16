@@ -156,6 +156,7 @@ tables and update flow: [docs/benchmarks.md](docs/benchmarks.md).
 
 ```sh
 npm run bench:cli                    # CLI medians (builds cli/ first)
+npm run lighthouse:audit             # every route (local demo preview) must median 100×4 in Lighthouse
 npx pulse audit -c .pulse-self.json  # PR gate, locally
 npx pulse audit                      # web + CLI vs baseline (needs Chrome)
 ```

@@ -25,6 +25,9 @@ Thumbs.db
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
+# Lighthouse gate reports (scripts/lighthouse-audit.mjs)
+.lh-reports/
+
 # pulse-audit reports (the committed web baseline stays)
 .pulse/*
 !.pulse/baseline.json
