@@ -143,13 +143,14 @@ web Worker itself.
 ## Performance benchmarks (pulse-audit)
 
 This repo is gated by [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit):
-`.pulse.json` budgets the deployed public pages (`/` home + `/login`, mobile, 3 runs,
-committed baseline in `.pulse/baseline.json`) and, via four command actions
-(`scripts/cli-bench.mjs` suites), the full CLI surface — every command's `--help` and startup
-(`cli-help`), offline success paths (`cli-offline`), per-command error paths with asserted
-exit codes (`cli-errors`), and every `cli/dist` entry-chunk size (`cli-size`).
-`.pulse-self.json` is the actions-only config CI runs on every PR
-(`.github/workflows/pulse.yml`); the full web audit runs on push to `main`. Budgets are
+`.pulse.json` budgets the public pages (`/` home + `/login`, mobile, 3 runs) and, via four
+command actions (`scripts/cli-bench.mjs` suites), the full CLI surface — every command's
+`--help` and startup (`cli-help`), offline success paths (`cli-offline`), per-command error
+paths with asserted exit codes (`cli-errors`), and every `cli/dist` entry-chunk size
+(`cli-size`). `.github/workflows/pulse-baseline.yml` records the `pulse-baseline` artifact
+from `main`'s local production build (comparing against the previous main baseline for a
+report-only benchmark delta); `.github/workflows/pulse-pr.yml` builds each PR the same way
+and gates it against that artifact. CI never audits deployed production. Budgets are
 ceilings several times the measured medians (web LCP ~990 ms / JS ~53 KiB client-nav runtime
 with SSR first paint; CLI startup ~100 ms, `cli/dist` ~100 KiB at 0.2.0). Details, measured
 tables and update flow: [docs/benchmarks.md](docs/benchmarks.md).
@@ -157,8 +158,8 @@ tables and update flow: [docs/benchmarks.md](docs/benchmarks.md).
 ```sh
 npm run bench:cli                    # CLI medians (builds cli/ first)
 npm run lighthouse:audit             # every route (local demo preview) must median 100×4 in Lighthouse
-npx pulse audit -c .pulse-self.json  # PR gate, locally
-npx pulse audit                      # web + CLI vs baseline (needs Chrome)
+npx pulse audit --base-url http://127.0.0.1:4173 --require-baseline  # PR gate locally
+npx pulse audit                      # ad-hoc production smoke check (needs Chrome)
 ```
 
 ## Security

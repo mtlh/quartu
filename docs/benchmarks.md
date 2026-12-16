@@ -92,7 +92,9 @@ Budgets were loosened back to (tightened versions of) the pre-zero-JS
 ceilings in the same change. With the local `main`/PR baseline workflows
 below, both sides of a comparison measure the same production build on the
 same runner class, so absolute ceilings and regression deltas gate the local
-builds; production is only an absolute-budget smoke check.
+builds. CI does not audit deployed production: the main baseline run also
+compares against the previous main baseline artifact for a report-only trend
+(never a gate), and an ad-hoc production check stays a manual local command.
 
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
@@ -206,7 +208,8 @@ npx pulse baseline prune                # after removing a URL from the config
 ## CI
 
 - `.github/workflows/pulse-baseline.yml` — push to `main` and manual
-  `workflow_dispatch`: the **only** baseline writer. Builds `main`'s production
+  `workflow_dispatch`: the **only** baseline writer. Downloads the previous
+  successful main baseline first for delta tracking, builds `main`'s production
   web bundle and `cli/dist`, serves them locally with `npm run preview:ci`,
   audits with `--base-url http://127.0.0.1:4173 --update-baseline
 --fail-on none` (capture only, never gates `main`), and uploads
@@ -221,10 +224,9 @@ npx pulse baseline prune                # after removing a URL from the config
     even on failure. The CLI actions are part of `.pulse.json`, so this single
     gate covers both web pages and CLI benchmarks (the old CLI-only job and
     `.pulse-self.json` were removed).
-- `.github/workflows/pulse-smoke.yml` — post-merge production smoke check on
-  push to `main`/manual dispatch: runs the committed `.pulse.json` as-is
-  without `--base-url` and with no baseline file, gating absolute max budgets
-  only. It is not a PR gate and never reads or writes the CI baseline artifact.
+- There is no CI audit of deployed production: local main and PR builds are the
+  only comparison environment. Run `npx pulse audit` locally for an ad-hoc
+  production smoke check against absolute budgets only.
 
 ## Follow-ups (deliberately out of scope here)
 

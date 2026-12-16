@@ -5,7 +5,9 @@ name: Pulse baseline
 # audit workflow only reads it. See docs/benchmarks.md and pulse-audit's
 # docs/ci.md: auditing main's local production build here keeps the capture
 # environment identical to the PR build gate (same runner, preset, runs and
-# Pulse version).
+# Pulse version). Each run downloads the previous main baseline first so the
+# summary tracks the benchmark delta across merges (capture only, never a
+# gate: --fail-on none).
 on:
   push:
     branches:
@@ -14,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   PULSE_VERSION: '0.4.0'
@@ -47,9 +50,30 @@ jobs:
           npm run build
           npm --prefix cli run build
 
+      # Download the previous main baseline so the summary shows the delta
+      # against the previous benchmark before overwriting the artifact. The
+      # first run has none and simply seeds one.
+      - name: Download previous main baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --workflow pulse-baseline.yml --branch main \
+            --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId')
+          if [ -n "$run_id" ] && [ "$run_id" != "null" ]; then
+            mkdir -p .pulse
+            if ! gh run download "$run_id" --name pulse-baseline --dir .pulse; then
+              rm -f .pulse/baseline.json
+              echo "::warning::Could not download the previous main baseline; recording a fresh capture."
+            fi
+          else
+            echo "No previous successful pulse-baseline run on main; seeding the first baseline."
+          fi
+
       # Capture only — never gate on main. --base-url swaps the fetch origin
       # to the local preview while keeping the canonical production URLs in
-      # .pulse.json as result/baseline keys.
+      # .pulse.json as result/baseline keys. The comparison with the previous
+      # baseline still appears in the report and step summary.
       - name: Record the baseline from main's build
         run: |
           npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
