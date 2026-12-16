@@ -28,7 +28,5 @@ vite.config.ts.timestamp-*
 # Lighthouse gate reports (scripts/lighthouse-audit.mjs)
 .lh-reports/
 
-# pulse-audit reports (the committed web baseline stays)
-.pulse/*
-!.pulse/baseline.json
-.pulse-self/
+# pulse-audit reports and baseline (CI uploads/downloads the baseline artifact)
+.pulse/

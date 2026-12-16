@@ -1,0 +1,69 @@
+name: Pulse baseline
+
+# Records the performance/accessibility/size baseline for merged main.
+# This workflow is the only writer of the pulse-baseline artifact; the PR
+# audit workflow only reads it. See docs/benchmarks.md and pulse-audit's
+# docs/ci.md: auditing main's local production build here keeps the capture
+# environment identical to the PR build gate (same runner, preset, runs and
+# Pulse version).
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PULSE_VERSION: '0.4.0'
+  PULSE_BASE_URL: http://127.0.0.1:4173
+
+jobs:
+  baseline:
+    name: Record main baseline
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix cli ci
+
+      # Build main's own production artifacts: the web Worker bundle and
+      # cli/dist (the cli-* command actions in .pulse.json measure it).
+      - name: Build production web bundle and CLI
+        run: |
+          npm run build
+          npm --prefix cli run build
+
+      # Capture only — never gate on main. --base-url swaps the fetch origin
+      # to the local preview while keeping the canonical production URLs in
+      # .pulse.json as result/baseline keys.
+      - name: Record the baseline from main's build
+        run: |
+          npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
+            --base-url "$PULSE_BASE_URL" \
+            --start "npm run preview" \
+            --wait-for "$PULSE_BASE_URL/" \
+            --update-baseline \
+            --fail-on none \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload pulse-baseline artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-baseline
+          path: .pulse/baseline.json
+          if-no-files-found: error
+          retention-days: 90
