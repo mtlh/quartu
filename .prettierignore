@@ -10,5 +10,4 @@ bun.lockb
 /worker-configuration.d.ts
 /cli/
 .pulse/
-.pulse-self/
 .lh-reports/
