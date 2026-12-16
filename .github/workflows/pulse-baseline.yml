@@ -54,7 +54,7 @@ jobs:
         run: |
           npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
             --base-url "$PULSE_BASE_URL" \
-            --start "npm run preview" \
+            --start "npm run preview:ci" \
             --wait-for "$PULSE_BASE_URL/" \
             --update-baseline \
             --fail-on none \

@@ -1,0 +1,52 @@
+name: Pulse production smoke
+
+# Post-merge smoke check of the deployed production site. This is NOT the PR
+# regression gate: production has its own network/data environment, so it runs
+# the committed .pulse.json as-is (no --base-url) against absolute max budgets
+# only. It never downloads, compares against, or updates the CI baseline
+# artifact. See docs/benchmarks.md and pulse-audit's docs/ci.md.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PULSE_VERSION: '0.4.0'
+
+jobs:
+  production-smoke:
+    name: Production smoke (absolute budgets only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix cli ci
+
+      - name: Build CLI (the cli-startup actions measure cli/dist)
+        run: npm --prefix cli run build
+
+      # Ensure no baseline is present so this run only gates absolute budgets.
+      - name: Remove any baseline file
+        run: rm -f .pulse/baseline.json
+
+      - name: Audit deployed production site
+        run: |
+          npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --github-output

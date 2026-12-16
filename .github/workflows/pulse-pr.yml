@@ -1,0 +1,85 @@
+name: Pulse
+
+# PR regression gate: audits the PR head's own production build locally and
+# compares it against the pulse-baseline artifact recorded on main by
+# pulse-baseline.yml. This workflow only reads the baseline artifact; it never
+# updates or writes one. See docs/benchmarks.md and pulse-audit's docs/ci.md.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PULSE_VERSION: '0.4.0'
+  PULSE_BASE_URL: http://127.0.0.1:4173
+
+jobs:
+  pulse:
+    name: PR web + CLI budget gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      # Fail fast, before building, when main has no successful baseline run
+      # or its artifact has no entry for a target. --require-baseline below
+      # rejects an unusable/older artifact (preset, runs, Lighthouse major or
+      # kind mismatch) instead of silently falling back to absolute budgets.
+      - name: Download main's baseline artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --workflow pulse-baseline.yml --branch main \
+            --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then
+            echo "::error::No successful pulse-baseline run on main. Merge a change to main (or run the Pulse baseline workflow manually) to seed the baseline artifact."
+            exit 1
+          fi
+          mkdir -p .pulse
+          gh run download "$run_id" --name pulse-baseline --dir .pulse
+          test -s .pulse/baseline.json
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix cli ci
+
+      # Build THIS PR's production artifacts: the web Worker bundle and
+      # cli/dist (the cli-* command actions in .pulse.json measure it).
+      - name: Build production web bundle and CLI
+        run: |
+          npm run build
+          npm --prefix cli run build
+
+      # No --update-baseline: compares against main's artifact and fails on a
+      # regression or new accessibility debt. --base-url serves the fetched
+      # targets from the local preview while keeping canonical config URLs as
+      # result/baseline keys.
+      - name: Audit the PR build against main's baseline
+        run: |
+          npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
+            --base-url "$PULSE_BASE_URL" \
+            --require-baseline \
+            --start "npm run preview:ci" \
+            --wait-for "$PULSE_BASE_URL/" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --github-output
+
+      - name: Upload Pulse report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-report
+          path: .pulse/report.html
+          if-no-files-found: warn

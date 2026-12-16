@@ -13,7 +13,8 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "wrangler types --include-main-module false && vite build && node scripts/postbuild-cloudflare.mjs",
-		"preview": "wrangler dev --ip 127.0.0.1 --port 4173 --var QUARTU_ALLOW_OPEN:1",
+		"preview": "wrangler dev --port 4173",
+		"preview:ci": "wrangler dev --ip 127.0.0.1 --port 4173 --var QUARTU_GITHUB_CLIENT_ID:local-preview --var QUARTU_GITHUB_CLIENT_SECRET:local-preview --var QUARTU_ALLOWED_GITHUB_USERS:local-preview",
 		"deploy": "npm run build && wrangler deploy",
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "wrangler types --include-main-module false && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -21,7 +22,6 @@
 		"test": "node --test src/lib/cron.test.ts src/lib/run-series.test.ts src/lib/status-code.test.ts src/lib/format.test.ts src/lib/run-stats.test.ts src/lib/server/auth.test.ts",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
-		"pulse": "pulse",
 		"lighthouse:audit": "node scripts/lighthouse-audit.mjs",
 		"prebench:cli": "npm --prefix cli run build",
 		"bench:cli": "node scripts/cli-bench.mjs",

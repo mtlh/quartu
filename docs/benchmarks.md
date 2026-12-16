@@ -1,27 +1,30 @@
 # Quartu benchmarks — pulse-audit adoption
 
-Quartu uses [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit) (pinned
-devDependency, bin `pulse`) the same way pulse-audit gates itself: one config
-for the live web page and an actions-only self config for the CLI. Budgets are
-absolute ceilings several times the measured medians, plus regression deltas
-against a committed baseline — CI should only fail on a real regression.
+Quartu uses [`@mtlh/pulse-audit`](https://github.com/mtlh/pulse-audit)
+(pinned devDependency `0.4.0`, bin `pulse`) as its regression gate, following
+pulse-audit's [CI guide](https://github.com/mtlh/pulse-audit/blob/main/docs/ci.md):
+one config audits the two public web pages and the CLI benchmark actions
+against absolute ceilings plus regression deltas from the CI baseline artifact
+recorded on `main` — CI should only fail on a real regression.
 
 ## Configs
 
-| File               | Scope                                                                 | Baseline                              |
-| ------------------ | --------------------------------------------------------------------- | ------------------------------------- |
-| `.pulse.json`      | Deployed web pages `/` + `/login` (mobile, 3 runs) + four CLI actions | `.pulse/baseline.json` committed      |
-| `.pulse-self.json` | Actions only: the four CLI actions (no Chrome, no network)            | none committed; absolute budgets only |
+| File          | Scope                                                        | Baseline                                                  |
+| ------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
+| `.pulse.json` | Web pages `/` + `/login` (mobile, 3 runs) + four CLI actions | CI `pulse-baseline` artifact recorded from `main`'s build |
 
-Reports (`.pulse/report.*`, `.pulse-self/`) are gitignored; only the web
-baseline is tracked.
+The committed `.pulse.json` keeps canonical production URLs; CI passes
+`--base-url http://127.0.0.1:4173` to fetch the local production preview while
+result and baseline keys stay canonical. Reports and baselines under `.pulse/`
+are gitignored; no baseline is committed to git.
 
 ### All-pages Lighthouse gate (local, demo mode)
 
-Pulse audits the two public pages on the deployed instance. The authenticated
-dashboard is gated locally by `scripts/lighthouse-audit.mjs`
+Pulse audits the two public pages on the deployed instance as a smoke check.
+The authenticated dashboard is gated locally by `scripts/lighthouse-audit.mjs`
 (`npm run lighthouse:audit`): against a local preview with
-`QUARTU_ALLOW_OPEN=1` (demo data), it audits every route — `/`, `/login`,
+`QUARTU_ALLOW_OPEN=1` (demo data; e.g.
+`npm run preview -- --var QUARTU_ALLOW_OPEN:1`), it audits every route — `/`, `/login`,
 `/overview`, `/local`, `/cloud`, `/runs`, `/settings`, `/jobs/demo-1`,
 `/jobs/demo-5` — 3 runs each (mobile emulation), and **fails unless the
 median score is 100 in all four categories** (performance, accessibility,
@@ -62,6 +65,8 @@ Two changes keep the dashboard in the 100 tier with CSR on:
 
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
 were derived with `pulse init --from <url>` then reviewed/tightened by hand.
+CI now records its baseline from `main`'s local production build served on
+`127.0.0.1:4173`, and PRs audit the same local path against that artifact.
 
 History: #35 shipped **zero client JS** (`csr = false`) for a
 month — fastest possible first load, but every navigation was a full-page
@@ -83,12 +88,11 @@ click before the URL commits (URL + content then commit together), form
 posts are `use:enhance`d, and `scrollbar-gutter: stable` stops width
 shifts between pages of different heights. No view-transition crossfade:
 its top-layer snapshot swallowed rapid second clicks in testing.
-Budgets/baseline were loosened back to (tightened versions of) the
-pre-zero-JS ceilings in the same change — the `web` pulse job audits
-production on push to main, where the old zero-JS page passes the looser
-ceilings trivially and the new page passes against the refreshed
-baseline, so either side of the deploy race is green. The deployed
-audit remains the post-merge `web` pulse job.
+Budgets were loosened back to (tightened versions of) the pre-zero-JS
+ceilings in the same change. With the local `main`/PR baseline workflows
+below, both sides of a comparison measure the same production build on the
+same runner class, so absolute ceilings and regression deltas gate the local
+builds; production is only an absolute-budget smoke check.
 
 ### Web (`https://quartu.matthewtlharvey.workers.dev/`)
 
@@ -112,10 +116,11 @@ signed-out visitor can load — **not** the authenticated dashboard
 | Third-party  |  0 B / 0 |             0 |       warn |
 | Failed reqs  |        0 |             0 |         0% |
 
-† Timing baselines are the last deployed measurements (zero-JS era
-login page); size/request baselines are from the local production build
-of the CSR app (deterministic per commit, and the dashboard page is the
-heavier of the two). Absolute ceiling is the gate for requests: at a
+† Measurements listed here were taken during adoption (timings on the
+deployed instance, sizes from the local production build). CI baseline
+entries are now recorded from `main`'s local production build served on
+`127.0.0.1:4173`, and PRs audit the same local path against that artifact.
+Absolute ceilings remain the gate for requests and absolute budgets; at a
 baseline of 17, one extra request is small, so regression stays 100%.
 
 The two debts frozen when these budgets were first set — `landmark-one-main`
@@ -176,9 +181,7 @@ import into the entry point shows up here immediately — `cliJsBytes`
 guards exactly that. In `.pulse.json` timing regression is 100%: the
 absolute ceilings are the gate, and the baseline delta only catches
 blowups above the noise floor (a 90 ms median swings ±50% with machine
-load; a doubling is a real regression). `.pulse-self.json` keeps 25% — inert with no
-committed baseline, meaningful for a same-machine local
-`--update-baseline`. Exit codes are asserted per case: 0 for
+load; a doubling is a real regression). Exit codes are asserted per case: 0 for
 success/help paths, 1 for commander usage errors, 2 for config and
 not-found failures.
 
@@ -189,27 +192,43 @@ npm ci && npm --prefix cli ci
 
 npm run bench:cli                       # builds cli/, prints bench medians (--json for JSON)
 npm run lighthouse:audit                # all routes vs local preview demo server, median-of-3 must be 100×4
-npx pulse audit -c .pulse-self.json     # the PR gate, locally
-npx pulse audit                         # web + CLI vs committed baseline (needs Chrome + cli/dist)
+npm run preview:ci                      # built Worker preview on 127.0.0.1:4173 (used by Pulse CI)
+npx pulse audit --base-url http://127.0.0.1:4173 --require-baseline
+                                        # PR gate locally (needs Chrome + cli/dist)
 npx pulse doctor                        # environment verdict
 
-npx pulse audit --update-baseline       # after an intentional change: review the diff,
-                                        # tighten budgets in .pulse.json, commit all three
+npx pulse audit --base-url http://127.0.0.1:4173 --start "npm run preview:ci" \
+  --wait-for http://127.0.0.1:4173/ --update-baseline --fail-on none
+                                        # local baseline refresh (CI artifact is canonical)
 npx pulse baseline prune                # after removing a URL from the config
 ```
 
-## CI (`.github/workflows/pulse.yml`)
+## CI
 
-- `cli-perf` — every PR and push to main: builds `cli/dist`, runs
-  `.pulse-self.json`. No baseline, absolute ceilings only.
-- `web` — push to main / manual dispatch only: installs Chrome, runs
-  `pulse doctor --skip-network`, then the full `.pulse.json` audit against
-  the committed baseline. It audits the **deployed** site, so on PRs it
-  would only measure production; the local equivalent is `npx pulse audit`.
+- `.github/workflows/pulse-baseline.yml` — push to `main` and manual
+  `workflow_dispatch`: the **only** baseline writer. Builds `main`'s production
+  web bundle and `cli/dist`, serves them locally with `npm run preview:ci`,
+  audits with `--base-url http://127.0.0.1:4173 --update-baseline
+--fail-on none` (capture only, never gates `main`), and uploads
+  `.pulse/baseline.json` as the `pulse-baseline` artifact.
+- `.github/workflows/pulse-pr.yml` — every `pull_request` (permissions
+  `contents: read`, `actions: read`): downloads the latest successful
+  `pulse-baseline` artifact from `main` (fails fast if none), builds the PR
+  head's production web bundle and `cli/dist`, serves them locally with
+  `npm run preview:ci`, and audits with `--base-url` + `--require-baseline`
+  - `--summary` + `--github-output` (never `--update-baseline` or `--no-fail`),
+    failing on regressions or new accessibility debt. Uploads `.pulse/report.html`
+    even on failure. The CLI actions are part of `.pulse.json`, so this single
+    gate covers both web pages and CLI benchmarks (the old CLI-only job and
+    `.pulse-self.json` were removed).
+- `.github/workflows/pulse-smoke.yml` — post-merge production smoke check on
+  push to `main`/manual dispatch: runs the committed `.pulse.json` as-is
+  without `--base-url` and with no baseline file, gating absolute max budgets
+  only. It is not a PR gate and never reads or writes the CI baseline artifact.
 
 ## Follow-ups (deliberately out of scope here)
 
 - Authenticated dashboard pages (`/overview`, `/local`, `/cloud`, `/runs`) behind
   GitHub OAuth — pulse supports cookie/header auth; needs a CI-safe session.
-- Web build-output size budgets (`.svelte-kit/output`) alongside the
-  deployed-page audit.
+- Web build-output size budgets (`.svelte-kit/output`) alongside the Pulse
+  page and CLI audits.
