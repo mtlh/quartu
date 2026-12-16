@@ -5,6 +5,9 @@ import type { Run } from './types';
  * and the graph UI). A series is a continuous, gap-filled list of hourly or
  * daily buckets over a trailing window: each bucket carries the same
  * aggregates as the 30-day stats, so charts never have to re-derive them.
+ * The returned buckets are scoped to the data: leading/trailing buckets
+ * with no runs are dropped (gaps *between* recorded runs stay), so graphs
+ * start at the first recorded run instead of the window edge.
  */
 
 export type SeriesBucketSize = 'hour' | 'day';
@@ -111,6 +114,20 @@ export function emptySeriesBuckets(
 }
 
 /**
+ * Drop leading/trailing buckets that recorded no runs, keeping the
+ * gap-filled buckets between the first and last recorded run. Returns []
+ * when nothing was recorded, so diagrams scope to the data they have
+ * rather than to the full queried window.
+ */
+export function scopeSeriesBucketsToData(buckets: RunSeriesBucket[]): RunSeriesBucket[] {
+	const first = buckets.findIndex((b) => b.runCount > 0);
+	if (first < 0) return [];
+	let last = buckets.length - 1;
+	while (last > first && buckets[last]!.runCount === 0) last--;
+	return buckets.slice(first, last + 1);
+}
+
+/**
  * Aggregate in-memory runs into a gap-filled series (demo mode; the SQL path
  * feeds equivalent aggregate rows through seriesFromAggregateRows).
  */
@@ -147,7 +164,7 @@ export function computeRunSeries(
 		const count = durationCount.get(b.bucketStart) ?? 0;
 		b.avgDurationMs = count > 0 ? Math.round((durationSum.get(b.bucketStart) ?? 0) / count) : null;
 	}
-	return { bucket, windowDays: days, buckets };
+	return { bucket, windowDays: days, buckets: scopeSeriesBucketsToData(buckets) };
 }
 
 /** One SQL aggregate row from getRunSeries (see db.ts), keyed by bucket start. */
@@ -187,5 +204,5 @@ export function seriesFromAggregateRows(
 				? Math.round(row.max_duration_ms)
 				: null;
 	}
-	return { bucket, windowDays: days, buckets };
+	return { bucket, windowDays: days, buckets: scopeSeriesBucketsToData(buckets) };
 }
