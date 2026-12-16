@@ -1,139 +1,24 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-	cronMatches,
 	cronValidationError,
 	isValidCron,
-	nextRuns,
+	isValidTimeZone,
 	normalizeCronExpr,
 	parseCron
-} from './cron.ts';
+} from './cron-parse.ts';
+import { cronMatches, nextRuns, sameWallMinute } from './cron-schedule.ts';
+import { CRON_INVALID, CRON_NORMALIZE_CASES, CRON_VALID } from './cron-cases.ts';
 
 /**
  * Web cron parser/matcher tests, run with Node's built-in runner
- * (`npm test` at the repo root — no extra deps; Node ≥ 23 strips types).
- * The VALID/INVALID tables mirror cli/test/cron.test.ts for the CLI copy:
- * the two parsers must stay in parity, so keep the tables in sync.
+ * (`npm test` at the repo root - no extra deps; Node >= 23 strips types).
+ * Validation/normalisation cases come from ./cron-cases.ts, shared with the
+ * CLI suite (cli/test/cron.test.ts) against the same implementation.
  */
 
-const VALID = [
-	// numeric base dialect
-	'* * * * *',
-	'*/15 * * * *',
-	'0 3 * * *',
-	'0 9 1,15 * 1-5',
-	'30 4 29 2 *',
-	'5/15 * * * *',
-	// names anywhere a number is allowed (month / day-of-week)
-	'0 9 * JAN *',
-	'0 9 * jan *',
-	'0 9 * JAN-MAR *',
-	'0 9 * jan-Jun/2 *',
-	'0 9 * JAN,DEC *',
-	'0 9 * * MON',
-	'0 9 * * mon-fri',
-	'0 9 * * MON,WED,FRI',
-	'0 9 * * MON-FRI/2',
-	'0 9 * * 1-FRI',
-	'0 9 * * SUN-SAT',
-	'0 9 * * 5-7',
-	'0 9 * JAN MON',
-	// aliases
-	'@yearly',
-	'@annually',
-	'@monthly',
-	'@weekly',
-	'@daily',
-	'@midnight',
-	'@hourly',
-	'@WEEKLY',
-	// ? wildcard in dom/dow
-	'0 9 ? * *',
-	'0 9 * * ?',
-	'0 9 ? * MON',
-	'0 9 15 * ?',
-	'0 9 ? * ?',
-	// L / W / # specials (whole field only)
-	'0 9 L * *',
-	'0 9 l * *',
-	'0 9 15W * *',
-	'0 9 1W * *',
-	'0 9 31W * *',
-	'0 9 * * 5L',
-	'0 9 * * FRIL',
-	'0 9 * * 7L',
-	'0 9 * * 5#3',
-	'0 9 * * FRI#3',
-	'0 9 * * mon#1',
-	'0 9 L * 5'
-];
-
-const INVALID = [
-	// field counts, incl. the explicitly rejected seconds/year forms
-	'',
-	'0 3 * *',
-	'0 0 3 * * *',
-	'0 0 0 3 * * *',
-	'0 0 0 3 * * * *',
-	// out of range / malformed base forms
-	'61 * * * *',
-	'* 24 * * *',
-	'* * 0 * *',
-	'* * * 13 *',
-	'* * * * 8',
-	'*/0 * * * *',
-	'5-1 * * * *',
-	'0 9 1,,15 * *',
-	'0 9 * * MON-',
-	// names in the wrong field / unknown / full-length
-	'JAN * * * *',
-	'0 JAN * * *',
-	'0 9 * MON *',
-	'0 9 * * JAN',
-	'0 9 * JANUARY *',
-	'0 9 * * MONDAY',
-	'0 9 * FOO *',
-	'0 9 * * FUNDAY',
-	'0 9 * * FRI-MON',
-	'0 9 * DEC-JAN *',
-	'0 9 * JAN/0 *',
-	// aliases
-	'@reboot',
-	'@every',
-	'@daily extra',
-	'@biweekly',
-	// ? misuse
-	'? * * * *',
-	'0 ? * * *',
-	'0 9 * ? *',
-	'0 9 ?,15 * *',
-	'0 9 15,? * *',
-	'0 9 ?/2 * *',
-	'0 9 * * 1-?',
-	// L/W/# misuse or unsupported forms
-	'0 9 L-3 * *',
-	'0 9 LW * *',
-	'0 9 L,15 * *',
-	'0 9 15,L * *',
-	'0 9 L/2 * *',
-	'0 9 15W,16 * *',
-	'0 9 W * *',
-	'0 9 0W * *',
-	'0 9 32W * *',
-	'0 L * * *',
-	'0 9 * L *',
-	'0 9 * * L',
-	'0 9 * * 8L',
-	'0 9 * * 5#0',
-	'0 9 * * 5#6',
-	'0 9 * * 8#2',
-	'0 9 * * 5#3,1',
-	'0 9 * * 1,5#3',
-	'0 9 * * 5L,6L',
-	'0 9 * * #3',
-	'0 9 5#3 * *',
-	'0 9 5L * *'
-];
+const VALID = CRON_VALID;
+const INVALID = CRON_INVALID;
 
 describe('extended cron validation', () => {
 	it('accepts the extended dialect', () => {
@@ -166,21 +51,7 @@ describe('extended cron validation', () => {
 
 describe('normalizeCronExpr', () => {
 	it('normalises aliases, names and ? to numeric form', () => {
-		const cases: Array<[string, string]> = [
-			['@weekly', '0 0 * * 0'],
-			['@hourly', '0 * * * *'],
-			['@daily', '0 0 * * *'],
-			['@monthly', '0 0 1 * *'],
-			['@yearly', '0 0 1 1 *'],
-			['0 9 ? * MON-FRI', '0 9 * * 1-5'],
-			['0 9 15 * ?', '0 9 15 * *'],
-			['0 9 * JAN-MAR/2 MON,WED', '0 9 * 1-3/2 1,3'],
-			['0 9 15W * ?', '0 9 15W * *'],
-			['0 9 * * FRIL', '0 9 * * 5L'],
-			['0 9 * * FRI#3', '0 9 * * 5#3'],
-			['0 9 * jan mon', '0 9 * 1 1'],
-			['*/15 * * * *', '*/15 * * * *']
-		];
+		const cases = CRON_NORMALIZE_CASES;
 		for (const [expr, expected] of cases) {
 			assert.equal(normalizeCronExpr(expr), expected, expr);
 			assert.equal(isValidCron(expected), true, expected);
@@ -326,5 +197,27 @@ describe('nextRuns with the extended dialect', () => {
 	it('returns no runs for invalid expressions', () => {
 		assert.deepEqual(nextRuns('0 0 3 * * *', 'UTC', from('2026-01-01T00:00:00Z'), 3), []);
 		assert.deepEqual(nextRuns('@reboot', 'UTC', from('2026-01-01T00:00:00Z'), 3), []);
+	});
+});
+
+describe('sameWallMinute + isValidTimeZone', () => {
+	it('detects the repeated wall minute in a DST fall-back (America/New_York, 2026-11-01)', () => {
+		// 01:30 occurs twice: 05:30Z (EDT) and 06:30Z (EST).
+		const first = new Date('2026-11-01T05:30:00Z');
+		const repeated = new Date('2026-11-01T06:30:00Z');
+		const nextMinute = new Date('2026-11-01T06:31:00Z');
+		assert.equal(sameWallMinute(first, repeated, 'America/New_York'), true);
+		assert.equal(sameWallMinute(repeated, nextMinute, 'America/New_York'), false);
+		assert.equal(sameWallMinute(first, repeated, 'UTC'), false);
+	});
+
+	it('returns false for an unknown timezone instead of throwing', () => {
+		assert.equal(sameWallMinute(new Date(), new Date(), 'Mars/Olympus'), false);
+	});
+
+	it('isValidTimeZone accepts real zones and rejects bogus ones', () => {
+		assert.equal(isValidTimeZone('UTC'), true);
+		assert.equal(isValidTimeZone('Europe/London'), true);
+		assert.equal(isValidTimeZone('Mars/Olympus'), false);
 	});
 });

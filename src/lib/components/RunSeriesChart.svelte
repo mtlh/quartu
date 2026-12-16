@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
-	import { scopeSeriesBucketsToData } from '#lib/run-series';
+	import { DAY_MS, scopeSeriesBucketsToData, seriesBucketMs } from '#lib/run-series';
 	import type { RunSeries, RunSeriesBucket } from '#lib/run-series';
 	import type { Run } from '#lib/types';
 
@@ -22,7 +22,7 @@
 	const plotW = W - PAD.left - PAD.right;
 	const plotH = H - PAD.top - PAD.bottom;
 
-	const bucketMs = $derived(series.bucket === 'hour' ? 3_600_000 : 86_400_000);
+	const bucketMs = $derived(seriesBucketMs(series.bucket));
 	// Scope every diagram to the data it actually has: drop empty buckets at
 	// either end of the queried window (the shaping helpers already trim;
 	// this also covers older servers returning the full gap-filled window).
@@ -115,7 +115,7 @@
 	const fmtPointTime = (t: number) => {
 		const span = durationDomain ? durationDomain.end - durationDomain.start : 0;
 		const iso = new Date(t).toISOString();
-		return span < 86_400_000 ? formatDateTime(iso) : iso.slice(0, 10);
+		return span < DAY_MS ? formatDateTime(iso) : iso.slice(0, 10);
 	};
 </script>
 

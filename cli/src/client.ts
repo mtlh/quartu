@@ -1,4 +1,12 @@
 import { createHash } from 'node:crypto';
+import {
+	HTTP_EXPECTED_STATUS_MAX,
+	HTTP_EXPECTED_STATUS_MIN,
+	HTTP_METHODS,
+	validateExpectedStatus,
+	validateHttpMethod
+} from '../../src/lib/http-job.js';
+import type { HttpMethod } from '../../src/lib/http-job.js';
 import { ConfigError, expandEnvVars, machineOsLabel } from './paths.js';
 import { CLI_VERSION } from './version.js';
 
@@ -39,30 +47,41 @@ export function parseHeaderFlags(
 	return headers;
 }
 
-export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const;
-export type HttpMethod = (typeof HTTP_METHODS)[number];
+// Method/status validation is canonical in src/lib/http-job.ts (shared with
+// the server + cron Worker); the flag parsers below only adapt its results
+// to CLI errors. Note the stricter flag contract: an explicitly supplied
+// empty flag is an error here, whereas the server treats '' as "unset".
+// (Re-exported for main.ts's add-http/show paths.)
+export { HTTP_EXPECTED_STATUS_MAX, HTTP_EXPECTED_STATUS_MIN, HTTP_METHODS };
+export type { HttpMethod };
+export {
+	HTTP_TIMEOUT_MAX_MS,
+	HTTP_TIMEOUT_MIN_MS,
+	REDACTED_HTTP_VALUE
+} from '../../src/lib/http-job.js';
 
 /** Validate a --method flag (case-insensitive); undefined stays undefined (server default GET). */
 export function parseHttpMethodFlag(raw: string | undefined): HttpMethod | undefined {
 	if (raw === undefined) return undefined;
-	const method = raw.trim().toUpperCase();
-	if (!(HTTP_METHODS as readonly string[]).includes(method)) {
+	const result = validateHttpMethod(raw);
+	if ('error' in result || !raw.trim()) {
 		throw new ConfigError(
 			`Invalid --method "${raw}" (expected one of ${HTTP_METHODS.join(', ')})`
 		);
 	}
-	return method as HttpMethod;
+	return result.method;
 }
 
 /** Validate a --expect-status flag; undefined stays undefined (server default: 2xx/3xx rule). */
 export function parseExpectStatusFlag(raw: string | undefined): number | undefined {
 	if (raw === undefined) return undefined;
-	const trimmed = raw.trim();
-	const value = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
-	if (!Number.isInteger(value) || value < 100 || value > 599) {
-		throw new ConfigError(`Invalid --expect-status "${raw}" (expected a status code 100–599)`);
+	const result = validateExpectedStatus(raw);
+	if ('error' in result || result.expectedStatus === null) {
+		throw new ConfigError(
+			`Invalid --expect-status "${raw}" (expected a status code ${HTTP_EXPECTED_STATUS_MIN}–${HTTP_EXPECTED_STATUS_MAX})`
+		);
 	}
-	return value;
+	return result.expectedStatus;
 }
 
 /**
@@ -194,6 +213,8 @@ export interface RegistryJob {
 	lastRunAt: string | null;
 	nextRunAt: string | null;
 	lastStatus: string | null;
+	/** HTTP status code of the last HTTP run, or null (local jobs / older servers). */
+	lastStatusCode?: number | null;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -210,6 +231,8 @@ export interface RegistryRun {
 	stderr: string;
 	/** finishedAt − startedAt in ms (older servers: absent → undefined). */
 	durationMs?: number | null;
+	/** HTTP status code the run received (HTTP jobs only; older servers: absent). */
+	httpStatusCode?: number | null;
 }
 
 /** Mirror of the server RunStats (GET /api/v1/stats). successRate is 0–1. */

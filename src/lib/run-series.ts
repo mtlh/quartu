@@ -40,8 +40,8 @@ export const SERIES_DEFAULT_DAYS = 30;
 export const SERIES_MAX_DAYS = 90;
 export const SERIES_MAX_HOURLY_DAYS = 7;
 
-const DAY_MS = 86_400_000;
-const HOUR_MS = 3_600_000;
+export const DAY_MS = 86_400_000;
+export const HOUR_MS = 3_600_000;
 
 export function seriesBucketMs(bucket: SeriesBucketSize): number {
 	return bucket === 'hour' ? HOUR_MS : DAY_MS;

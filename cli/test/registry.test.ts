@@ -192,8 +192,8 @@ describe('add-http method/body/expect-status flag parsing', () => {
 	});
 });
 
-describe('cron validator (CLI parity with server dialect)', () => {
-	it('accepts the web dialect', () => {
+describe('cron validator (canonical parser via the CLI shim)', () => {
+	it('accepts the extended dialect', () => {
 		for (const expr of [
 			'* * * * *',
 			'*/15 * * * *',
