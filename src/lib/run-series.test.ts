@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+	computeRunSeries,
+	scopeSeriesBucketsToData,
+	seriesFromAggregateRows,
+	type RunSeriesBucket
+} from './run-series.ts';
+
+/**
+ * Run-series tests, run with Node's built-in runner (`npm test` at the repo
+ * root — no extra deps; Node ≥ 23 strips types). Focus: series are scoped
+ * to the data they have — leading/trailing empty buckets are dropped so
+ * diagrams start at the first recorded run, not the window edge — while
+ * gaps between recorded runs stay gap-filled.
+ */
+
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+
+function bucket(day: string, runCount = 0): RunSeriesBucket {
+	return {
+		bucketStart: `${day}T00:00:00.000Z`,
+		runCount,
+		successCount: 0,
+		failureCount: 0,
+		successRate: null,
+		avgDurationMs: null,
+		maxDurationMs: null
+	};
+}
+
+function run(startedAt: string, durationMs = 1000, exitCode: number | null = 0) {
+	return { startedAt, finishedAt: startedAt, exitCode, durationMs };
+}
+
+describe('scopeSeriesBucketsToData', () => {
+	it('drops leading and trailing empty buckets, keeps interior gaps', () => {
+		const buckets = [
+			bucket('2026-11-17'),
+			bucket('2026-11-18'),
+			bucket('2026-11-19', 2),
+			bucket('2026-11-20'),
+			bucket('2026-11-21', 1),
+			bucket('2026-11-22')
+		];
+		const scoped = scopeSeriesBucketsToData(buckets);
+		assert.deepEqual(
+			scoped.map((b) => b.bucketStart.slice(0, 10)),
+			['2026-11-19', '2026-11-20', '2026-11-21']
+		);
+	});
+
+	it('returns [] when nothing was recorded', () => {
+		assert.deepEqual(scopeSeriesBucketsToData([bucket('2026-11-17')]), []);
+		assert.deepEqual(scopeSeriesBucketsToData([]), []);
+	});
+
+	it('keeps a single recorded bucket', () => {
+		const scoped = scopeSeriesBucketsToData([bucket('2026-11-17'), bucket('2026-11-18', 3)]);
+		assert.equal(scoped.length, 1);
+		assert.equal(scoped[0]!.bucketStart.startsWith('2026-11-18'), true);
+	});
+});
+
+describe('computeRunSeries scoping', () => {
+	it('scopes to the first recorded run instead of the full 30-day window', () => {
+		const series = computeRunSeries([run('2026-12-16T09:00:00.000Z', 5000)], { now: NOW });
+		assert.equal(series.windowDays, 30);
+		assert.equal(series.buckets.length, 1);
+		assert.equal(series.buckets[0]!.bucketStart, '2026-12-16T00:00:00.000Z');
+		assert.equal(series.buckets[0]!.runCount, 1);
+	});
+
+	it('keeps gap-filled buckets between the first and last recorded runs', () => {
+		const series = computeRunSeries(
+			[run('2026-12-14T09:00:00.000Z'), run('2026-12-16T09:00:00.000Z')],
+			{ now: NOW }
+		);
+		assert.deepEqual(
+			series.buckets.map((b) => b.bucketStart.slice(0, 10)),
+			['2026-12-14', '2026-12-15', '2026-12-16']
+		);
+		assert.equal(series.buckets[1]!.runCount, 0);
+	});
+
+	it('returns no buckets when no runs fall in the window', () => {
+		assert.deepEqual(computeRunSeries([], { now: NOW }).buckets, []);
+		assert.deepEqual(computeRunSeries([run('2026-10-01T09:00:00.000Z')], { now: NOW }).buckets, []);
+	});
+});
+
+describe('seriesFromAggregateRows scoping', () => {
+	it('scopes SQL aggregate rows to the recorded range', () => {
+		const series = seriesFromAggregateRows(
+			[
+				{
+					bucket: '2026-12-16T00:00:00.000Z',
+					run_count: 4,
+					success_count: 3,
+					failure_count: 1,
+					exited_count: 4,
+					avg_duration_ms: 2500.4,
+					max_duration_ms: 9000
+				}
+			],
+			{ now: NOW }
+		);
+		assert.equal(series.buckets.length, 1);
+		assert.equal(series.buckets[0]!.bucketStart, '2026-12-16T00:00:00.000Z');
+		assert.equal(series.buckets[0]!.runCount, 4);
+		assert.equal(series.buckets[0]!.successRate, 0.75);
+	});
+
+	it('returns no buckets for empty aggregate rows', () => {
+		assert.deepEqual(seriesFromAggregateRows([], { now: NOW }).buckets, []);
+	});
+});

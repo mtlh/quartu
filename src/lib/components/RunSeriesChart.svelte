@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
+	import { scopeSeriesBucketsToData } from '#lib/run-series';
 	import type { RunSeries, RunSeriesBucket } from '#lib/run-series';
 	import type { Run } from '#lib/types';
 
@@ -22,13 +23,15 @@
 	const plotH = H - PAD.top - PAD.bottom;
 
 	const bucketMs = $derived(series.bucket === 'hour' ? 3_600_000 : 86_400_000);
+	// Scope every diagram to the data it actually has: drop empty buckets at
+	// either end of the queried window (the shaping helpers already trim;
+	// this also covers older servers returning the full gap-filled window).
+	// Gaps between recorded runs stay, so lines still break where no runs exited.
+	const scopedBuckets = $derived(scopeSeriesBucketsToData(series.buckets));
 	const domainStart = $derived(
-		series.buckets.length > 0 ? new Date(series.buckets[0]!.bucketStart).getTime() : Date.now()
+		scopedBuckets.length > 0 ? new Date(scopedBuckets[0]!.bucketStart).getTime() : Date.now()
 	);
-	const domainEnd = $derived(domainStart + Math.max(1, series.buckets.length) * bucketMs);
-
-	const xForTime = (t: number) =>
-		PAD.left + ((t - domainStart) / Math.max(1, domainEnd - domainStart)) * plotW;
+	const domainEnd = $derived(domainStart + Math.max(1, scopedBuckets.length) * bucketMs);
 
 	const durationPoints = $derived(
 		runs
@@ -37,11 +40,27 @@
 			.filter((p) => p.t >= domainStart && p.t < domainEnd)
 			.sort((a, b) => a.t - b.t)
 	);
+	// Duration x-domain scoped to the plotted runs themselves (padded so the
+	// first/last points are not flush with the edges; a single instant gets
+	// a centred hour-wide domain), instead of the bucket/window span.
+	const durationDomain = $derived.by(() => {
+		if (durationPoints.length === 0) return null;
+		const first = durationPoints[0]!.t;
+		const last = durationPoints[durationPoints.length - 1]!.t;
+		const span = last - first;
+		const pad = span > 0 ? span * 0.1 : 1_800_000;
+		return { start: first - pad, end: last + pad };
+	});
+	const xForTime = (t: number) => {
+		if (!durationDomain) return PAD.left;
+		const span = Math.max(1, durationDomain.end - durationDomain.start);
+		return PAD.left + ((t - durationDomain.start) / span) * plotW;
+	};
 	const maxDuration = $derived(
 		Math.max(
 			1,
 			...durationPoints.map((p) => p.run.durationMs ?? 0),
-			...series.buckets.map((b) => b.maxDurationMs ?? 0)
+			...scopedBuckets.map((b) => b.maxDurationMs ?? 0)
 		) * 1.12
 	);
 	const yForDuration = (ms: number) => PAD.top + plotH - (ms / maxDuration) * plotH;
@@ -61,13 +80,13 @@
 	const successSegments = $derived.by(() => {
 		const segments: { x: number; y: number; bucket: RunSeriesBucket }[][] = [];
 		let current: { x: number; y: number; bucket: RunSeriesBucket }[] = [];
-		series.buckets.forEach((b, i) => {
+		scopedBuckets.forEach((b, i) => {
 			if (b.successRate === null) {
 				if (current.length > 0) segments.push(current);
 				current = [];
 				return;
 			}
-			const x = PAD.left + ((i + 0.5) / Math.max(1, series.buckets.length)) * plotW;
+			const x = PAD.left + ((i + 0.5) / Math.max(1, scopedBuckets.length)) * plotW;
 			const y = PAD.top + plotH - b.successRate * plotH;
 			current.push({ x, y, bucket: b });
 		});
@@ -76,31 +95,51 @@
 	});
 	const yForRate = (rate: number) => PAD.top + plotH - rate * plotH;
 
-	const totalRuns = $derived(series.buckets.reduce((a, b) => a + b.runCount, 0));
+	const totalRuns = $derived(scopedBuckets.reduce((a, b) => a + b.runCount, 0));
 	const fmtBucket = (b: RunSeriesBucket) =>
 		series.bucket === 'hour' ? formatDateTime(b.bucketStart) : b.bucketStart.slice(0, 10);
+	// Actual recorded range of the scoped buckets (null when nothing recorded).
+	const rangeLabel = $derived.by(() => {
+		if (scopedBuckets.length === 0) return null;
+		const first = fmtBucket(scopedBuckets[0]!);
+		const last = fmtBucket(scopedBuckets[scopedBuckets.length - 1]!);
+		return first === last ? first : `${first} – ${last}`;
+	});
+	const windowPhrase = $derived(
+		rangeLabel
+			? rangeLabel
+			: `the last ${series.windowDays} day${series.windowDays === 1 ? '' : 's'}`
+	);
+	// Duration axis endpoints: the first/last plotted runs (times within a
+	// day, dates beyond that).
+	const fmtPointTime = (t: number) => {
+		const span = durationDomain ? durationDomain.end - durationDomain.start : 0;
+		const iso = new Date(t).toISOString();
+		return span < 86_400_000 ? formatDateTime(iso) : iso.slice(0, 10);
+	};
 </script>
 
 <div class="run-charts">
 	<p class="hint">
-		{totalRuns} run{totalRuns === 1 ? '' : 's'} in the last {series.windowDays} day{series.windowDays ===
-		1
-			? ''
-			: 's'} ({series.bucket === 'hour' ? 'hourly' : 'daily'} buckets)
+		{totalRuns}
+		run{totalRuns === 1 ? '' : 's'}
+		{#if rangeLabel}from {rangeLabel}{:else}in the last {series.windowDays} day{series.windowDays ===
+			1
+				? ''
+				: 's'}{/if}
+		({series.bucket === 'hour' ? 'hourly' : 'daily'} buckets)
 		{#if avgDuration !== null}· avg {formatDurationMs(avgDuration)}{/if}
 	</p>
 
 	{#if durationPoints.length === 0}
-		<p class="empty">No durations recorded in this window yet.</p>
+		<p class="empty">No durations recorded yet.</p>
 	{:else}
 		<h3>{durationLabel} over time</h3>
 		<svg
 			class="run-chart"
 			viewBox="0 0 {W} {H}"
 			role="img"
-			aria-label="{durationLabel} per run over the last {series.windowDays} days. Max {formatDurationMs(
-				maxDuration
-			)}."
+			aria-label="{durationLabel} per run over {windowPhrase}. Max {formatDurationMs(maxDuration)}."
 		>
 			{#each [0, 0.5, 1] as f (f)}
 				<line
@@ -146,26 +185,37 @@
 					</title>
 				</circle>
 			{/each}
-			{#if series.buckets.length > 0}
-				<text class="chart-label" x={PAD.left} y={H - 8}>
-					{fmtBucket(series.buckets[0]!)}
-				</text>
-				<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-					{fmtBucket(series.buckets[series.buckets.length - 1]!)}
-				</text>
+			{#if durationPoints.length > 0}
+				{#if durationPoints[0]!.t === durationPoints[durationPoints.length - 1]!.t}
+					<text
+						class="chart-label"
+						x={xForTime(durationPoints[0]!.t)}
+						y={H - 8}
+						text-anchor="middle"
+					>
+						{fmtPointTime(durationPoints[0]!.t)}
+					</text>
+				{:else}
+					<text class="chart-label" x={PAD.left} y={H - 8}>
+						{fmtPointTime(durationPoints[0]!.t)}
+					</text>
+					<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
+						{fmtPointTime(durationPoints[durationPoints.length - 1]!.t)}
+					</text>
+				{/if}
 			{/if}
 		</svg>
 	{/if}
 
 	<h3>Success rate per {series.bucket === 'hour' ? 'hour' : 'day'}</h3>
 	{#if successSegments.length === 0}
-		<p class="empty">No completed runs in this window yet.</p>
+		<p class="empty">No completed runs recorded yet.</p>
 	{:else}
 		<svg
 			class="run-chart"
 			viewBox="0 0 {W} {H}"
 			role="img"
-			aria-label="Success rate per {series.bucket} over the last {series.windowDays} days."
+			aria-label="Success rate per {series.bucket} over {windowPhrase}."
 		>
 			{#each [0, 0.5, 1] as f (f)}
 				<line
@@ -202,12 +252,12 @@
 					</circle>
 				{/each}
 			{/each}
-			{#if series.buckets.length > 0}
+			{#if scopedBuckets.length > 0}
 				<text class="chart-label" x={PAD.left} y={H - 8}>
-					{fmtBucket(series.buckets[0]!)}
+					{fmtBucket(scopedBuckets[0]!)}
 				</text>
 				<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-					{fmtBucket(series.buckets[series.buckets.length - 1]!)}
+					{fmtBucket(scopedBuckets[scopedBuckets.length - 1]!)}
 				</text>
 			{/if}
 		</svg>
@@ -220,7 +270,7 @@
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Run series data">
 			<table class="jobs">
 				<caption class="visually-hidden">
-					Runs per {series.bucket} over the last {series.windowDays} days
+					Runs per {series.bucket} over {windowPhrase}
 				</caption>
 				<thead>
 					<tr>
@@ -232,7 +282,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each series.buckets as b (b.bucketStart)}
+					{#each scopedBuckets as b (b.bucketStart)}
 						<tr>
 							<td>
 								<time datetime={dateTimeAttr(b.bucketStart)}>{fmtBucket(b)}</time>
