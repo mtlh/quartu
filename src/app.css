@@ -16,7 +16,9 @@
 	--surface: #ffffff;
 	--surface-2: #f4f4f5;
 	--border: #e4e4e7;
-	--border-strong: #d4d4d8;
+	/* ≥3:1 against surface/surface-2/bg (WCAG 1.4.11 non-text contrast for
+	   input and button boundaries — the old zinc-300 was only 1.5:1). */
+	--border-strong: #83838b;
 	--text: #18181b;
 	--muted: #52525b;
 	--accent: #b33600; /* 6.1:1 on white; white on accent is also 6.1:1 */
@@ -49,7 +51,7 @@
 		--surface: #131316;
 		--surface-2: #1e1e21;
 		--border: #26262a;
-		--border-strong: #3f3f46;
+		--border-strong: #71717a; /* ≥3:1 against surface/surface-2/bg (1.4.11) */
 		--text: #f4f4f5;
 		--muted: #a1a1aa; /* 7.2:1 on surface */
 		--accent: #ff8a5c; /* 8.0:1 on surface; the light-scheme accent fails on dark */
@@ -352,6 +354,11 @@ h1.page-title {
 	padding: 0 1.25rem 1rem;
 }
 
+/* Flush-card text (e.g. the Settings audit hint) keeps the card padding. */
+.card--table > .hint {
+	padding: 0 1.25rem 1rem;
+}
+
 .table-wrap {
 	overflow-x: auto;
 }
@@ -362,6 +369,12 @@ h1.page-title {
 
 table.jobs {
 	border-collapse: collapse;
+	/* Fixed layout: the browser sizes columns from <colgroup> alone instead
+	   of measuring every cell. Auto layout on these wide, nowrap-heavy
+	   tables cost a ~170 ms long task on /overview (Lighthouse perf 97–98);
+	   fixed layout brings it to ~80 ms (100). Every table.jobs MUST carry a
+	   colgroup — without one, widths come from the header text. */
+	table-layout: fixed;
 	width: 100%;
 	min-width: 42rem;
 	font-size: 0.925rem;
@@ -376,6 +389,10 @@ table.jobs td {
 	text-align: left;
 	padding: 0.8rem 1rem;
 	vertical-align: top;
+	/* Fixed layout cells do not grow for long unbreakable content (URLs in
+	   the command line, long job names): break instead of overflowing into
+	   the next column. */
+	overflow-wrap: anywhere;
 }
 
 table.jobs thead th {
@@ -406,9 +423,107 @@ table.jobs thead + tbody tr:first-child {
 	}
 }
 
-table.jobs td:first-child {
-	min-width: 15rem;
-	max-width: 26rem;
+/* Fixed-layout column widths per table (inline style attributes would be
+   blocked by the CSP style-src allowlist). Status/badge columns keep
+   enough room for their nowrap badge at the 42rem table minimum. */
+table.jobs colgroup.cg-jobtable col:nth-child(1) {
+	width: 24%;
+}
+table.jobs colgroup.cg-jobtable col:nth-child(2) {
+	width: 14%;
+}
+table.jobs colgroup.cg-jobtable col:nth-child(3) {
+	width: 16%;
+}
+table.jobs colgroup.cg-jobtable col:nth-child(4) {
+	width: 14%;
+}
+table.jobs colgroup.cg-jobtable col:nth-child(5) {
+	width: 16%;
+}
+table.jobs colgroup.cg-jobtable col:nth-child(6) {
+	width: 16%;
+}
+table.jobs colgroup.cg-machines col:nth-child(1) {
+	width: 26%;
+}
+table.jobs colgroup.cg-machines col:nth-child(2) {
+	width: 15%;
+}
+table.jobs colgroup.cg-machines col:nth-child(3) {
+	width: 17%;
+}
+table.jobs colgroup.cg-machines col:nth-child(4) {
+	width: 24%;
+}
+table.jobs colgroup.cg-machines col:nth-child(5) {
+	width: 18%;
+}
+table.jobs colgroup.cg-runs col:nth-child(1) {
+	width: 30%;
+}
+table.jobs colgroup.cg-runs col:nth-child(2) {
+	width: 24%;
+}
+table.jobs colgroup.cg-runs col:nth-child(3) {
+	width: 16%;
+}
+table.jobs colgroup.cg-runs col:nth-child(4) {
+	width: 15%;
+}
+table.jobs colgroup.cg-runs col:nth-child(5) {
+	width: 15%;
+}
+table.jobs colgroup.cg-history col:nth-child(1) {
+	width: 20%;
+}
+table.jobs colgroup.cg-history col:nth-child(2) {
+	width: 15%;
+}
+table.jobs colgroup.cg-history col:nth-child(3) {
+	width: 13%;
+}
+table.jobs colgroup.cg-history col:nth-child(4) {
+	width: 13%;
+}
+table.jobs colgroup.cg-history col:nth-child(5) {
+	width: 39%;
+}
+table.jobs colgroup.cg-series col:nth-child(1) {
+	width: 24%;
+}
+table.jobs colgroup.cg-series col:nth-child(2) {
+	width: 13%;
+}
+table.jobs colgroup.cg-series col:nth-child(3) {
+	width: 19%;
+}
+table.jobs colgroup.cg-series col:nth-child(4) {
+	width: 22%;
+}
+table.jobs colgroup.cg-series col:nth-child(5) {
+	width: 22%;
+}
+table.jobs colgroup.cg-tokens col:nth-child(1) {
+	width: 40%;
+}
+table.jobs colgroup.cg-tokens col:nth-child(2) {
+	width: 30%;
+}
+table.jobs colgroup.cg-tokens col:nth-child(3) {
+	width: 30%;
+}
+table.jobs colgroup.cg-audit col:nth-child(1) {
+	width: 22%;
+}
+table.jobs colgroup.cg-audit col:nth-child(2) {
+	width: 15%;
+}
+table.jobs colgroup.cg-audit col:nth-child(3) {
+	width: 20%;
+}
+table.jobs colgroup.cg-audit col:nth-child(4) {
+	width: 43%;
 }
 
 table.jobs a {
@@ -424,7 +539,8 @@ table.jobs a:hover {
 
 table.jobs time {
 	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
+	/* No nowrap: fixed-layout columns are sized by colgroup, so a rigid
+	   timestamp would overflow its cell at the 42rem minimum width. */
 }
 
 .job-command {
@@ -437,10 +553,8 @@ table.jobs time {
 	overflow: hidden;
 }
 
-.job-cron {
-	white-space: nowrap;
-}
-
+/* No .job-cron nowrap: fixed-layout columns are colgroup-sized, so nowrap
+   would overflow long native schedules into the next column. */
 .job-cron .tz {
 	display: block;
 	margin-top: 0.15rem;
@@ -874,5 +988,9 @@ pre.output {
 
 	.card--table > h2 {
 		padding: 1rem 1rem 0;
+	}
+
+	.card--table > .hint {
+		padding: 0 1rem 1rem;
 	}
 }

@@ -11,3 +11,4 @@ bun.lockb
 /cli/
 .pulse/
 .pulse-self/
+.lh-reports/

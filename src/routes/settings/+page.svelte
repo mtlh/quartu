@@ -74,6 +74,9 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens">
 			<table class="jobs jobs--spaced">
+				<colgroup class="cg-tokens">
+					<col /><col /><col />
+				</colgroup>
 				<caption class="visually-hidden">Machine tokens</caption>
 				<thead>
 					<tr>
@@ -131,6 +134,9 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events">
 			<table class="jobs">
+				<colgroup class="cg-audit">
+					<col /><col /><col /><col />
+				</colgroup>
 				<caption class="visually-hidden">Recent audit events</caption>
 				<thead>
 					<tr>

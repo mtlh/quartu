@@ -147,6 +147,9 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history">
 			<table class="jobs">
+				<colgroup class="cg-history">
+					<col /><col /><col /><col /><col />
+				</colgroup>
 				<caption class="visually-hidden">Run history for {job.name}</caption>
 				<thead>
 					<tr>

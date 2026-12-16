@@ -16,6 +16,48 @@ against a committed baseline — CI should only fail on a real regression.
 Reports (`.pulse/report.*`, `.pulse-self/`) are gitignored; only the web
 baseline is tracked.
 
+### All-pages Lighthouse gate (local, demo mode)
+
+Pulse audits the two public pages on the deployed instance. The authenticated
+dashboard is gated locally by `scripts/lighthouse-audit.mjs`
+(`npm run lighthouse:audit`): against a local preview with
+`QUARTU_ALLOW_OPEN=1` (demo data), it audits every route — `/`, `/login`,
+`/overview`, `/local`, `/cloud`, `/runs`, `/settings`, `/jobs/demo-1`,
+`/jobs/demo-5` — 3 runs each (mobile emulation), and **fails unless the
+median score is 100 in all four categories** (performance, accessibility,
+best practices, SEO). Median-of-3 matches pulse: on a loaded dev machine a
+single run's TBT jitters ±1 category point, so the median is the verdict and
+individual runs are printed for diagnosis. `--runs 1` for a quick check,
+`--base <url>` to audit a deployed URL (authed routes then measure the
+`/login` redirect signed-out). Reports land in `.lh-reports/` (gitignored).
+
+Two changes keep the dashboard in the 100 tier with CSR on:
+
+- **Fixed table layout.** `table.jobs` uses `table-layout: fixed` with a
+  per-table `<colgroup>` (widths in `app.css`, never inline styles — the CSP
+  `style-src` allowlist would block them). Auto layout made the browser
+  measure every cell of these wide, nowrap-heavy tables before first paint:
+  `/overview` carried a ~170 ms long task (performance 97–98). Fixed layout
+  sizes columns from the colgroup alone; `/overview` TBT dropped to
+  ~60–80 ms. Corollary: cells rely on `overflow-wrap: anywhere` instead of
+  column growth, and `.job-cron`/`time` no longer use `nowrap`, so long
+  native schedules wrap (at the 42rem minimum width on mobile, where tables
+  scroll horizontally anyway).
+- **Accessibility beyond the automated checks.** The cloud create-form
+  `<summary>` previously had `aria-label="Toggle new HTTP job form"`, which
+  does not contain its visible text (WCAG 2.5.3 label-in-name; Lighthouse
+  `label-content-name-mismatch` failed while the weighted category still
+  rounded to 100) — now the accessible name comes from the visible content.
+  Form fields are `<div class="field">` + a `<label>` containing only the
+  field head, with help text referenced solely via `aria-describedby`, so
+  accessible names are not polluted by help text. `--border-strong` was
+  darkened to ≥3:1 against every adjacent surface (WCAG 1.4.11 non-text
+  contrast for input/button boundaries; all text pairings were already
+  ≥4.5:1 in both colour schemes — verified numerically, including the
+  10%-tint status-badge backgrounds). A flush-card hint on Settings
+  (`.card--table > .hint` had no padding) is fixed, and `+error.svelte`
+  replaces SvelteKit's bare default error page with a titled, linked one.
+
 ## Budgets and measured values
 
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
@@ -146,6 +188,7 @@ not-found failures.
 npm ci && npm --prefix cli ci
 
 npm run bench:cli                       # builds cli/, prints bench medians (--json for JSON)
+npm run lighthouse:audit                # all routes vs local preview demo server, median-of-3 must be 100×4
 npx pulse audit -c .pulse-self.json     # the PR gate, locally
 npx pulse audit                         # web + CLI vs committed baseline (needs Chrome + cli/dist)
 npx pulse doctor                        # environment verdict

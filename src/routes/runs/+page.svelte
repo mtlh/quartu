@@ -25,6 +25,9 @@
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div class="table-wrap" tabindex="0" role="region" aria-label="Runs">
 			<table class="jobs">
+				<colgroup class="cg-runs">
+					<col /><col /><col /><col /><col />
+				</colgroup>
 				<caption class="visually-hidden">Latest runs</caption>
 				<thead>
 					<tr>
