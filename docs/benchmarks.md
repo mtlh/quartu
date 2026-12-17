@@ -13,10 +13,17 @@ recorded on `main` — CI should only fail on a real regression.
 | ------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
 | `.pulse.json` | Web pages `/` + `/login` (mobile, 3 runs) + four CLI actions | CI `pulse-baseline` artifact recorded from `main`'s build |
 
-The committed `.pulse.json` keeps canonical production URLs; CI passes
-`--base-url http://127.0.0.1:4173` to fetch the local production preview while
-result and baseline keys stay canonical. Reports and baselines under `.pulse/`
-are gitignored; no baseline is committed to git.
+The committed `.pulse.json` keeps canonical production URLs for manual and
+ad-hoc audits. CI never contacts them: both Pulse workflows run
+`node scripts/prepare-pulse-ci.mjs`, which generates `.pulse/ci.json` with every
+page, API and UI target rewritten to the full local stack
+(`http://127.0.0.1:4173`, served by `npm run preview:ci`). Progress lines,
+reports and recorded baseline keys therefore all name the local origin, and
+main and PR audits compare identical origins. The script also migrates any
+previously downloaded baseline's canonical keys and entry URLs to the same
+local origin, so an artifact captured before this change stays comparable under
+`--require-baseline`. Reports and baselines under `.pulse/` are gitignored; no
+baseline is committed to git.
 
 ### All-pages Lighthouse gate (local, demo mode)
 
@@ -65,8 +72,9 @@ Two changes keep the dashboard in the 100 tier with CSR on:
 
 Measured 2026-12-15 (dev machine, Node 24; web = deployed instance). Budgets
 were derived with `pulse init --from <url>` then reviewed/tightened by hand.
-CI now records its baseline from `main`'s local production build served on
-`127.0.0.1:4173`, and PRs audit the same local path against that artifact.
+CI records its baseline from `main`'s local production build served on
+`http://127.0.0.1:4173`, and PRs audit the same local stack and origin against
+that artifact.
 
 History: #35 shipped **zero client JS** (`csr = false`) for a
 month — fastest possible first load, but every navigation was a full-page
@@ -199,9 +207,9 @@ npx pulse audit --base-url http://127.0.0.1:4173 --require-baseline
                                         # PR gate locally (needs Chrome + cli/dist)
 npx pulse doctor                        # environment verdict
 
-npx pulse audit --base-url http://127.0.0.1:4173 --start "npm run preview:ci" \
-  --wait-for http://127.0.0.1:4173/ --update-baseline --fail-on none
-                                        # local baseline refresh (CI artifact is canonical)
+node scripts/prepare-pulse-ci.mjs       # generate .pulse/ci.json for local CI targets
+npx pulse audit --config .pulse/ci.json --update-baseline --fail-on none
+                                        # local baseline refresh on the local URLs
 npx pulse baseline prune                # after removing a URL from the config
 ```
 
@@ -209,24 +217,28 @@ npx pulse baseline prune                # after removing a URL from the config
 
 - `.github/workflows/pulse-baseline.yml` — push to `main` and manual
   `workflow_dispatch`: the **only** baseline writer. Downloads the previous
-  successful main baseline first for delta tracking, builds `main`'s production
-  web bundle and `cli/dist`, serves them locally with `npm run preview:ci`,
-  audits with `--base-url http://127.0.0.1:4173 --update-baseline
+  successful main baseline first for delta tracking, generates `.pulse/ci.json`
+  with `scripts/prepare-pulse-ci.mjs` (all targets on the full local stack at
+  `http://127.0.0.1:4173`; legacy baseline keys migrated to the same origin),
+  builds `main`'s production web bundle and `cli/dist`, serves them locally with
+  `npm run preview:ci`, audits with `--config .pulse/ci.json --update-baseline
 --fail-on none` (capture only, never gates `main`), and uploads
   `.pulse/baseline.json` as the `pulse-baseline` artifact.
 - `.github/workflows/pulse-pr.yml` — every `pull_request` (permissions
   `contents: read`, `actions: read`): downloads the latest successful
-  `pulse-baseline` artifact from `main` (fails fast if none), builds the PR
-  head's production web bundle and `cli/dist`, serves them locally with
-  `npm run preview:ci`, and audits with `--base-url` + `--require-baseline`
-  - `--summary` + `--github-output` (never `--update-baseline` or `--no-fail`),
-    failing on regressions or new accessibility debt. Uploads `.pulse/report.html`
-    even on failure. The CLI actions are part of `.pulse.json`, so this single
-    gate covers both web pages and CLI benchmarks (the old CLI-only job and
-    `.pulse-self.json` were removed).
-- There is no CI audit of deployed production: local main and PR builds are the
-  only comparison environment. Run `npx pulse audit` locally for an ad-hoc
-  production smoke check against absolute budgets only.
+  `pulse-baseline` artifact from `main` (fails fast if none), generates the
+  same local `.pulse/ci.json` and migrates baseline keys, builds the PR head's
+  production web bundle and `cli/dist`, serves them locally with
+  `npm run preview:ci`, and audits with `--config .pulse/ci.json
+--require-baseline --summary --github-output` (never `--update-baseline` or
+  `--no-fail`), failing on regressions or new accessibility debt. Uploads
+  `.pulse/report.html` even on failure. The CLI actions are part of
+  `.pulse.json`, so this single gate covers both web pages and CLI benchmarks
+  (the old CLI-only job and `.pulse-self.json` were removed).
+- There is no CI audit of deployed production: local main and PR builds on the
+  same local origin and port are the only comparison environment. Run
+  `npx pulse audit` locally for an ad-hoc production smoke check against
+  absolute budgets only.
 
 ## Follow-ups (deliberately out of scope here)
 

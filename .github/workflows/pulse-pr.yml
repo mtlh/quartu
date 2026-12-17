@@ -62,14 +62,20 @@ jobs:
           npm run build
           npm --prefix cli run build
 
+      # Build the CI-only config with every target on the local preview and
+      # migrate the downloaded baseline's canonical keys to the same origin.
+      - name: Prepare local CI config
+        run: node scripts/prepare-pulse-ci.mjs
+
       # No --update-baseline: compares against main's artifact and fails on a
-      # regression or new accessibility debt. --base-url serves the fetched
-      # targets from the local preview while keeping canonical config URLs as
-      # result/baseline keys.
+      # regression or new accessibility debt. The generated .pulse/ci.json
+      # lists the full local stack on 127.0.0.1:4173, so the audit, report and
+      # baseline keys all use local URLs while --require-baseline still rejects
+      # a missing or incomparable artifact.
       - name: Audit the PR build against main's baseline
         run: |
           npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
-            --base-url "$PULSE_BASE_URL" \
+            --config .pulse/ci.json \
             --require-baseline \
             --start "npm run preview:ci" \
             --wait-for "$PULSE_BASE_URL/" \

@@ -149,8 +149,10 @@ command actions (`scripts/cli-bench.mjs` suites), the full CLI surface — every
 paths with asserted exit codes (`cli-errors`), and every `cli/dist` entry-chunk size
 (`cli-size`). `.github/workflows/pulse-baseline.yml` records the `pulse-baseline` artifact
 from `main`'s local production build (comparing against the previous main baseline for a
-report-only benchmark delta); `.github/workflows/pulse-pr.yml` builds each PR the same way
-and gates it against that artifact. CI never audits deployed production. Budgets are
+report-only benchmark delta); `.github/workflows/pulse-pr.yml` builds each PR the same way.
+Both workflows generate `.pulse/ci.json` with `scripts/prepare-pulse-ci.mjs` so every
+audited target, report URL and baseline key is the full local stack at
+`http://127.0.0.1:4173`; CI never audits deployed production. Budgets are
 ceilings several times the measured medians (web LCP ~990 ms / JS ~53 KiB client-nav runtime
 with SSR first paint; CLI startup ~100 ms, `cli/dist` ~100 KiB at 0.2.0). Details, measured
 tables and update flow: [docs/benchmarks.md](docs/benchmarks.md).
