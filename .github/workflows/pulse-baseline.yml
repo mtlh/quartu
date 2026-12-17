@@ -70,14 +70,19 @@ jobs:
             echo "No previous successful pulse-baseline run on main; seeding the first baseline."
           fi
 
-      # Capture only — never gate on main. --base-url swaps the fetch origin
-      # to the local preview while keeping the canonical production URLs in
-      # .pulse.json as result/baseline keys. The comparison with the previous
+      # Build the CI-only config with every target on the local preview and
+      # migrate the downloaded baseline's canonical keys to the same origin.
+      - name: Prepare local CI config
+        run: node scripts/prepare-pulse-ci.mjs
+
+      # Capture only — never gate on main. The generated .pulse/ci.json lists
+      # the full local stack on 127.0.0.1:4173, so the audit, report and newly
+      # written baseline all use local URLs. The comparison with the previous
       # baseline still appears in the report and step summary.
       - name: Record the baseline from main's build
         run: |
           npx "@mtlh/pulse-audit@$PULSE_VERSION" audit \
-            --base-url "$PULSE_BASE_URL" \
+            --config .pulse/ci.json \
             --start "npm run preview:ci" \
             --wait-for "$PULSE_BASE_URL/" \
             --update-baseline \
