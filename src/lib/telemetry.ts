@@ -1134,6 +1134,25 @@ async function gzipBytes(input: Uint8Array): Promise<ArrayBuffer> {
 	return new Response(compressed).arrayBuffer();
 }
 
+async function readResponseSnippet(res: Response, limit = 200): Promise<string> {
+	if (!res.body) return '';
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let out = '';
+	try {
+		while (out.length < limit) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value) out += decoder.decode(value, { stream: true });
+		}
+	} catch {
+		// best-effort diagnostic only
+	} finally {
+		await reader.cancel().catch(() => undefined);
+	}
+	return out.replace(/\s+/g, ' ').trim().slice(0, limit);
+}
+
 async function sendOtlpBatch(config: TelemetryConfig, spans: SpanRecord[]): Promise<void> {
 	const bytes = new TextEncoder().encode(buildOtlpPayload(config, spans));
 	const headers: Record<string, string> = { ...config.headers, 'content-type': 'application/json' };
@@ -1153,8 +1172,10 @@ async function sendOtlpBatch(config: TelemetryConfig, spans: SpanRecord[]): Prom
 		signal
 	});
 	if (!res.ok) {
-		await res.body?.cancel().catch(() => undefined);
-		throw new Error(`OTLP exporter returned HTTP ${res.status}`);
+		// Include a bounded snippet of the collector's error body (e.g. gzip /
+		// protocol / rate-limit reasons) instead of an opaque status code.
+		const detail = await readResponseSnippet(res).catch(() => '');
+		throw new Error(`OTLP exporter returned HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
 	}
 	await res.body?.cancel().catch(() => undefined);
 }
@@ -1183,7 +1204,7 @@ export function startTelemetry(env: TelemetryEnv = defaultTelemetryEnv()): Telem
 		onError: (error) => {
 			console.warn(
 				'[telemetry] export failed:',
-				error instanceof Error ? error.message.slice(0, 200) : 'unknown error'
+				error instanceof Error ? error.message.slice(0, 500) : 'unknown error'
 			);
 		}
 	});

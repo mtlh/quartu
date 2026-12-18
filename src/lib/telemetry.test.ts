@@ -650,6 +650,45 @@ test('exports OTLP/HTTP JSON with gzip, resource attributes and redaction', asyn
 	}
 });
 
+test('logs bounded OTLP error response detail when export fails', async () => {
+	const warnings: string[] = [];
+	const server = createServer((_req, res) => {
+		res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '30' });
+		res.end(
+			JSON.stringify({
+				error: 'rate limit exceeded',
+				detail: 'retry in 30s\n' + 'x'.repeat(500)
+			})
+		);
+	});
+	const port = await listen(server);
+	const originalWarn = console.warn;
+	console.warn = (...args: unknown[]) => {
+		warnings.push(args.map(String).join(' '));
+	};
+	const handle = startTelemetry({
+		OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${port}/v1/traces`,
+		OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
+		OTEL_TRACES_SAMPLER: 'always_on',
+		OTEL_BSP_SCHEDULE_DELAY: '60000'
+	});
+	try {
+		await withSpan('GET /error-logging', { 'http.route': '/error-logging' }, () => 'ok');
+		await handle.flush();
+		const warning = warnings.find((line) => line.includes('export failed'));
+		assert.ok(warning, 'expected an export failure warning');
+		assert.match(warning, /OTLP exporter returned HTTP 429/);
+		assert.match(warning, /rate limit exceeded/);
+		assert.equal(warning.includes('\n'), false);
+		// Status prefix + bounded snippet (<= 200 chars) fits comfortably.
+		assert.ok(warning.length < 400, `warning too long: ${warning.length}`);
+	} finally {
+		console.warn = originalWarn;
+		await handle.shutdown();
+		await closeServer(server);
+	}
+});
+
 test('sampler always_off records no spans and exports nothing', async () => {
 	let requests = 0;
 	const server = createServer((_req, res) => {
