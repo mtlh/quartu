@@ -1,7 +1,7 @@
 import { cloudflareEnv } from '#lib/server/platform';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { getDb, listTokens, createToken, listAuditEvents } from '#lib/server/db';
+import { getDb, listAuditEvents, listMachines, listTokens, createToken } from '#lib/server/db';
 import { SESSION_COOKIE, githubConfig } from '#lib/server/auth';
 import { deleteSession } from '#lib/server/sessions';
 
@@ -18,17 +18,21 @@ export const load: PageServerLoad = async () => {
 			createdToken: null
 		};
 	try {
-		const { loadDashboard } = await import('#lib/server/db');
-		const data = await loadDashboard(db);
+		const [tokens, machines, auditEvents] = await Promise.all([
+			listTokens(db),
+			listMachines(db),
+			listAuditEvents(db, 20).catch(() => [])
+		]);
 		return {
-			mode: data.mode,
-			tokens: await listTokens(db),
-			machines: data.machines,
-			auditEvents: await listAuditEvents(db, 20).catch(() => []),
+			mode: 'live' as const,
+			tokens,
+			machines,
+			auditEvents,
 			githubConfigured,
 			createdToken: null
 		};
-	} catch {
+	} catch (err) {
+		console.error('settings load failed, falling back to demo data:', err);
 		return {
 			mode: 'demo' as const,
 			tokens: [],
