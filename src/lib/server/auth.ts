@@ -60,6 +60,24 @@ export function newToken(prefix = 'qt'): string {
 	return `${prefix}_${randomHex(24)}`;
 }
 
+/**
+ * Write-throttle window for `api_tokens.last_used_at`. Every authenticated CLI
+ * call used to issue an UPDATE just to refresh this display-only timestamp;
+ * refreshing at most once a minute keeps the UI accurate while removing the
+ * write from almost every API request's hot path.
+ */
+export const TOKEN_LAST_USED_TOUCH_INTERVAL_MS = 60_000;
+
+export function shouldTouchTokenLastUsed(
+	lastUsedAt: string | null | undefined,
+	nowMs: number = Date.now()
+): boolean {
+	if (!lastUsedAt) return true;
+	const last = Date.parse(lastUsedAt);
+	if (!Number.isFinite(last)) return true;
+	return nowMs - last >= TOKEN_LAST_USED_TOUCH_INTERVAL_MS;
+}
+
 export function bearerToken(request: Request): string | null {
 	const h = request.headers.get('authorization') ?? '';
 	const [scheme, ...rest] = h.split(' ');

@@ -7,7 +7,9 @@ import {
 	newToken,
 	randomHex,
 	safeEqual,
-	safeNext
+	safeNext,
+	shouldTouchTokenLastUsed,
+	TOKEN_LAST_USED_TOUCH_INTERVAL_MS
 } from './auth.ts';
 
 describe('githubConfig', () => {
@@ -75,6 +77,36 @@ describe('randomHex / newToken', () => {
 	it('newToken carries the prefix and 24 random bytes as hex', () => {
 		assert.match(newToken(), /^qt_[0-9a-f]{48}$/);
 		assert.match(newToken('zz'), /^zz_[0-9a-f]{48}$/);
+	});
+});
+
+describe('shouldTouchTokenLastUsed', () => {
+	const now = Date.parse('2026-12-18T12:00:00.000Z');
+
+	it('touches missing, invalid or stale timestamps', () => {
+		assert.equal(shouldTouchTokenLastUsed(null, now), true);
+		assert.equal(shouldTouchTokenLastUsed(undefined, now), true);
+		assert.equal(shouldTouchTokenLastUsed('not-a-date', now), true);
+		assert.equal(
+			shouldTouchTokenLastUsed(
+				new Date(now - TOKEN_LAST_USED_TOUCH_INTERVAL_MS).toISOString(),
+				now
+			),
+			true
+		);
+		assert.equal(shouldTouchTokenLastUsed(new Date(now - 3_600_000).toISOString(), now), true);
+	});
+
+	it('skips the write while the timestamp is fresh', () => {
+		assert.equal(
+			shouldTouchTokenLastUsed(
+				new Date(now - TOKEN_LAST_USED_TOUCH_INTERVAL_MS + 1).toISOString(),
+				now
+			),
+			false
+		);
+		assert.equal(shouldTouchTokenLastUsed(new Date(now).toISOString(), now), false);
+		assert.equal(shouldTouchTokenLastUsed(new Date(now + 5_000).toISOString(), now), false);
 	});
 });
 

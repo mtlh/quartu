@@ -44,7 +44,7 @@ import type {
 
 export { computeRunSeries } from '#lib/run-series';
 export type { RunSeries, RunSeriesBucket, RunSeriesOptions } from '#lib/run-series';
-import { hashToken } from './auth';
+import { hashToken, shouldTouchTokenLastUsed } from './auth';
 import { withSpan } from '#lib/telemetry';
 
 export type Db = D1Database | undefined;
@@ -858,14 +858,20 @@ export async function verifyToken(
 		},
 		async () => {
 			const row = await db
-				.prepare('SELECT id, machine_id FROM api_tokens WHERE token_hash = ?')
+				.prepare('SELECT id, machine_id, last_used_at FROM api_tokens WHERE token_hash = ?')
 				.bind(hashToken(token))
-				.first<{ id: string; machine_id: string | null }>();
+				.first<{ id: string; machine_id: string | null; last_used_at: string | null }>();
 			if (!row) return null;
-			await db
-				.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
-				.bind(new Date().toISOString(), row.id)
-				.run();
+			// Throttle the display-only last-used write: a token read should not
+			// cost a D1 write on every CLI/API request (traces showed this span
+			// dominating 44–75% of typical read requests).
+			const now = new Date();
+			if (shouldTouchTokenLastUsed(row.last_used_at, now.getTime())) {
+				await db
+					.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
+					.bind(now.toISOString(), row.id)
+					.run();
+			}
 			return { machineId: row.machine_id, tokenId: row.id };
 		}
 	);
