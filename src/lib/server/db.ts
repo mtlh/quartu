@@ -51,6 +51,23 @@ export type Db = D1Database | undefined;
 
 export { getDb } from './platform';
 
+/**
+ * Instrument one D1 helper operation as a child span. Deliberately attaches
+ * only the operation name — no SQL text or parameters ever leave the Worker.
+ */
+async function withDbSpan<T>(operation: string, fn: () => Promise<T>): Promise<T> {
+	return withSpan(
+		`quartu.db.${operation}`,
+		{
+			'db.system': 'd1',
+			'db.operation': operation,
+			'quartu.component': 'db',
+			'quartu.operation': operation
+		},
+		fn
+	);
+}
+
 interface JobRow {
 	id: string;
 	name: string;
@@ -213,15 +230,17 @@ export async function getRunStats(
 	db: D1Database,
 	opts: { jobId?: string; days?: number } = {}
 ): Promise<RunStats> {
-	const days = clampStatsDays(opts.days);
-	const cutoff = cutoffIso(days);
-	const where = opts.jobId ? ' WHERE job_id = ? AND started_at >= ?' : ' WHERE started_at >= ?';
-	const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
-	const row = await db
-		.prepare(`SELECT ${STATS_AGGREGATE} FROM runs${where}`)
-		.bind(...binds)
-		.first<Record<string, unknown>>();
-	return statsFromAggregateRow(row, days);
+	return withDbSpan('run_stats', async () => {
+		const days = clampStatsDays(opts.days);
+		const cutoff = cutoffIso(days);
+		const where = opts.jobId ? ' WHERE job_id = ? AND started_at >= ?' : ' WHERE started_at >= ?';
+		const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
+		const row = await db
+			.prepare(`SELECT ${STATS_AGGREGATE} FROM runs${where}`)
+			.bind(...binds)
+			.first<Record<string, unknown>>();
+		return statsFromAggregateRow(row, days);
+	});
 }
 
 /** Per-job run statistics over the trailing window, keyed by job id. */
@@ -229,16 +248,18 @@ export async function listJobRunStats(
 	db: D1Database,
 	days: number = STATS_WINDOW_DAYS
 ): Promise<Record<string, RunStats>> {
-	const windowDays = clampStatsDays(days);
-	const cutoff = cutoffIso(windowDays);
-	const res = await db
-		.prepare(`SELECT job_id, ${STATS_AGGREGATE} FROM runs WHERE started_at >= ? GROUP BY job_id`)
-		.bind(cutoff)
-		.all<Record<string, unknown>>();
-	const out: Record<string, RunStats> = {};
-	for (const row of res.results ?? [])
-		out[String(row['job_id'])] = statsFromAggregateRow(row, windowDays);
-	return out;
+	return withDbSpan('job_run_stats', async () => {
+		const windowDays = clampStatsDays(days);
+		const cutoff = cutoffIso(windowDays);
+		const res = await db
+			.prepare(`SELECT job_id, ${STATS_AGGREGATE} FROM runs WHERE started_at >= ? GROUP BY job_id`)
+			.bind(cutoff)
+			.all<Record<string, unknown>>();
+		const out: Record<string, RunStats> = {};
+		for (const row of res.results ?? [])
+			out[String(row['job_id'])] = statsFromAggregateRow(row, windowDays);
+		return out;
+	});
 }
 
 /**
@@ -251,30 +272,32 @@ export async function getRunSeries(
 	db: D1Database,
 	opts: { jobId?: string; days?: number; bucket?: RunSeriesOptions['bucket'] } = {}
 ): Promise<RunSeries> {
-	const { days, bucket } = normalizeSeriesOptions(opts);
-	const cutoff = cutoffIso(days);
-	const bucketExpr =
-		bucket === 'hour'
-			? "strftime('%Y-%m-%dT%H:00:00.000Z', started_at)"
-			: "strftime('%Y-%m-%dT00:00:00.000Z', started_at)";
-	const where = opts.jobId ? 'WHERE job_id = ? AND started_at >= ?' : 'WHERE started_at >= ?';
-	const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
-	const res = await db
-		.prepare(
-			`SELECT ${bucketExpr} AS bucket, ${STATS_AGGREGATE} FROM runs ${where} GROUP BY bucket ORDER BY bucket ASC`
-		)
-		.bind(...binds)
-		.all<Record<string, unknown>>();
-	const rows: RunSeriesAggregateRow[] = (res.results ?? []).map((r) => ({
-		bucket: String(r['bucket'] ?? ''),
-		run_count: (r['run_count'] as number | null) ?? null,
-		success_count: (r['success_count'] as number | null) ?? null,
-		failure_count: (r['failure_count'] as number | null) ?? null,
-		exited_count: (r['exited_count'] as number | null) ?? null,
-		avg_duration_ms: (r['avg_duration_ms'] as number | null) ?? null,
-		max_duration_ms: (r['max_duration_ms'] as number | null) ?? null
-	}));
-	return seriesFromAggregateRows(rows, { days, bucket });
+	return withDbSpan('run_series', async () => {
+		const { days, bucket } = normalizeSeriesOptions(opts);
+		const cutoff = cutoffIso(days);
+		const bucketExpr =
+			bucket === 'hour'
+				? "strftime('%Y-%m-%dT%H:00:00.000Z', started_at)"
+				: "strftime('%Y-%m-%dT00:00:00.000Z', started_at)";
+		const where = opts.jobId ? 'WHERE job_id = ? AND started_at >= ?' : 'WHERE started_at >= ?';
+		const binds = opts.jobId ? [opts.jobId, cutoff] : [cutoff];
+		const res = await db
+			.prepare(
+				`SELECT ${bucketExpr} AS bucket, ${STATS_AGGREGATE} FROM runs ${where} GROUP BY bucket ORDER BY bucket ASC`
+			)
+			.bind(...binds)
+			.all<Record<string, unknown>>();
+		const rows: RunSeriesAggregateRow[] = (res.results ?? []).map((r) => ({
+			bucket: String(r['bucket'] ?? ''),
+			run_count: (r['run_count'] as number | null) ?? null,
+			success_count: (r['success_count'] as number | null) ?? null,
+			failure_count: (r['failure_count'] as number | null) ?? null,
+			exited_count: (r['exited_count'] as number | null) ?? null,
+			avg_duration_ms: (r['avg_duration_ms'] as number | null) ?? null,
+			max_duration_ms: (r['max_duration_ms'] as number | null) ?? null
+		}));
+		return seriesFromAggregateRows(rows, { days, bucket });
+	});
 }
 
 /** An all-zero gap-filled series (fallbacks/demo-empty states). */
@@ -309,44 +332,48 @@ export async function recordAudit(
 	targetId: string | null,
 	summary: string
 ): Promise<void> {
-	try {
-		await db
-			.prepare(
-				'INSERT INTO audit_events (id, actor_kind, actor_ref, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-			)
-			.bind(
-				crypto.randomUUID(),
-				actor.kind,
-				actor.ref ?? null,
-				action,
-				targetType,
-				targetId,
-				sanitizeAuditSummary(summary),
-				new Date().toISOString()
-			)
-			.run();
-	} catch (err) {
-		console.error('recordAudit failed (mutation already applied):', err);
-	}
+	await withDbSpan('record_audit', async () => {
+		try {
+			await db
+				.prepare(
+					'INSERT INTO audit_events (id, actor_kind, actor_ref, action, target_type, target_id, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+				)
+				.bind(
+					crypto.randomUUID(),
+					actor.kind,
+					actor.ref ?? null,
+					action,
+					targetType,
+					targetId,
+					sanitizeAuditSummary(summary),
+					new Date().toISOString()
+				)
+				.run();
+		} catch (err) {
+			console.error('recordAudit failed (mutation already applied):', err);
+		}
+	});
 }
 
 /** Most recent audit events, newest first. */
 export async function listAuditEvents(db: D1Database, limit = 50): Promise<AuditEvent[]> {
-	const capped = Math.min(200, Math.max(1, Math.floor(limit) || 50));
-	const res = await db
-		.prepare('SELECT * FROM audit_events ORDER BY created_at DESC, id DESC LIMIT ?')
-		.bind(capped)
-		.all<Record<string, unknown>>();
-	return (res.results ?? []).map((r) => ({
-		id: String(r['id']),
-		actorKind: ((r['actor_kind'] as string) ?? 'system') as AuditActorKind,
-		actorRef: (r['actor_ref'] as string | null) ?? null,
-		action: String(r['action'] ?? ''),
-		targetType: String(r['target_type'] ?? ''),
-		targetId: (r['target_id'] as string | null) ?? null,
-		summary: String(r['summary'] ?? ''),
-		createdAt: String(r['created_at'] ?? '')
-	}));
+	return withDbSpan('list_audit_events', async () => {
+		const capped = Math.min(200, Math.max(1, Math.floor(limit) || 50));
+		const res = await db
+			.prepare('SELECT * FROM audit_events ORDER BY created_at DESC, id DESC LIMIT ?')
+			.bind(capped)
+			.all<Record<string, unknown>>();
+		return (res.results ?? []).map((r) => ({
+			id: String(r['id']),
+			actorKind: ((r['actor_kind'] as string) ?? 'system') as AuditActorKind,
+			actorRef: (r['actor_ref'] as string | null) ?? null,
+			action: String(r['action'] ?? ''),
+			targetType: String(r['target_type'] ?? ''),
+			targetId: (r['target_id'] as string | null) ?? null,
+			summary: String(r['summary'] ?? ''),
+			createdAt: String(r['created_at'] ?? '')
+		}));
+	});
 }
 
 export interface DashboardData {
@@ -390,33 +417,10 @@ export async function loadDashboard(
 	if (!db) return demoData(target, jobId);
 	try {
 		const targetValues =
-			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : null;
-		// Jobs/runs/machines are independent reads — run them concurrently
-		// instead of three serial round trips per page load.
-		const jobsPromise = targetValues
-			? db
-					.prepare(
-						`${JOB_SELECT} WHERE j.target IN (${targetValues.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
-					)
-					.bind(...targetValues)
-					.all<JobRow>()
-			: db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
-		const runsPromise = db
-			.prepare(
-				`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
-				 ${jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT 50`
-			)
-			.bind(...(jobId ? [jobId] : []))
-			.all<Record<string, unknown>>();
-		const machinesPromise = db
-			.prepare('SELECT * FROM machines ORDER BY name')
-			.all<Record<string, unknown>>();
-		// Stats are independent reads too; a no-runs DB yields zeroes
-		// via the aggregate fallbacks rather than failing the page.
-		const statsPromise = getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS));
-		const jobStatsPromise = listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>);
-		const seriesPromise = getRunSeries(db, { jobId }).catch(() => emptyRunSeries());
-		const [jobsRes, runsRes, machRes, overviewStats, jobStats, series] = (await withSpan(
+			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : undefined;
+		// Start every child query inside the parent span so the per-operation
+		// spans nest under load_dashboard; the reads still run concurrently.
+		const [jobs, runs, machines, overviewStats, jobStats, series] = (await withSpan(
 			'quartu.db.load_dashboard',
 			{
 				'db.system': 'd1',
@@ -426,26 +430,18 @@ export async function loadDashboard(
 			},
 			() =>
 				Promise.all([
-					jobsPromise,
-					runsPromise,
-					machinesPromise,
-					statsPromise,
-					jobStatsPromise,
-					seriesPromise
+					listJobsRaw(db, targetValues),
+					listRuns(db, { jobId, limit: 50 }),
+					listMachines(db),
+					// Stats are independent reads too; a no-runs DB yields zeroes
+					// via the aggregate fallbacks rather than failing the page.
+					getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS)),
+					listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>),
+					getRunSeries(db, { jobId }).catch(() => emptyRunSeries())
 				])
-		)) as [
-			Awaited<typeof jobsPromise>,
-			Awaited<typeof runsPromise>,
-			Awaited<typeof machinesPromise>,
-			Awaited<typeof statsPromise>,
-			Awaited<typeof jobStatsPromise>,
-			Awaited<typeof seriesPromise>
-		];
-		const jobs = (jobsRes.results ?? []).map((r) => rowToJob(r));
+		)) as [Job[], Run[], Machine[], RunStats, Record<string, RunStats>, RunSeries];
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
-		const runs: Run[] = (runsRes.results ?? []).map(rowToRun);
-		const machines: Machine[] = (machRes.results ?? []).map(rowToMachine);
 		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats, series };
 	} catch (err) {
 		console.error('loadDashboard failed, falling back to demo data:', err);
@@ -579,42 +575,50 @@ function matchesSearch(j: Job, search?: string): boolean {
 }
 
 async function listJobsRaw(db: D1Database, targets?: string[]): Promise<Job[]> {
-	const res = targets?.length
-		? await db
-				.prepare(
-					`${JOB_SELECT} WHERE j.target IN (${targets.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
-				)
-				.bind(...targets)
-				.all<JobRow>()
-		: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
-	return (res.results ?? []).map((r) => rowToJob(r));
+	return withDbSpan('list_jobs', async () => {
+		const res = targets?.length
+			? await db
+					.prepare(
+						`${JOB_SELECT} WHERE j.target IN (${targets.map(() => '?').join(',')}) ORDER BY j.enabled DESC, j.name`
+					)
+					.bind(...targets)
+					.all<JobRow>()
+			: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
+		return (res.results ?? []).map((r) => rowToJob(r));
+	});
 }
 
 export async function getJob(db: D1Database, id: string): Promise<Job | null> {
-	const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ?`).bind(id).first<JobRow>();
-	return row ? rowToJob(row) : null;
+	return withDbSpan('get_job', async () => {
+		const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ?`).bind(id).first<JobRow>();
+		return row ? rowToJob(row) : null;
+	});
 }
 
 export async function listRuns(
 	db: D1Database,
 	opts: { jobId?: string; limit?: number } = {}
 ): Promise<Run[]> {
-	const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
-	const res = await db
-		.prepare(
-			`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
-			 ${opts.jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT ?`
-		)
-		.bind(...(opts.jobId ? [opts.jobId, limit] : [limit]))
-		.all<Record<string, unknown>>();
-	return (res.results ?? []).map(rowToRun);
+	return withDbSpan('list_runs', async () => {
+		const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
+		const res = await db
+			.prepare(
+				`SELECT r.*, j.name AS job_name FROM runs r JOIN jobs j ON j.id = r.job_id
+				 ${opts.jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT ?`
+			)
+			.bind(...(opts.jobId ? [opts.jobId, limit] : [limit]))
+			.all<Record<string, unknown>>();
+		return (res.results ?? []).map(rowToRun);
+	});
 }
 
 export async function listMachines(db: D1Database): Promise<Machine[]> {
-	const machRes = await db
-		.prepare('SELECT * FROM machines ORDER BY name')
-		.all<Record<string, unknown>>();
-	return (machRes.results ?? []).map(rowToMachine);
+	return withDbSpan('list_machines', async () => {
+		const machRes = await db
+			.prepare('SELECT * FROM machines ORDER BY name')
+			.all<Record<string, unknown>>();
+		return (machRes.results ?? []).map(rowToMachine);
+	});
 }
 
 /* ---------- HTTP jobs (web /cloud form + CLI add-http, same code path) ---------- */
@@ -637,35 +641,74 @@ export async function createHttpJob(
 	input: HttpJobInput,
 	actor: AuditActor = { kind: 'session' }
 ): Promise<CreateHttpJobResult> {
-	const v = validateHttpJob(input);
-	if ('error' in v) throw new Error(v.error);
-	const enabled = input.enabled !== false;
-	const now = new Date().toISOString();
-	const next = enabled ? nextRun(v.cronExpr, v.timezone) : null;
-	const headersJson = JSON.stringify(v.headers);
+	return withDbSpan('upsert_http_job', async () => {
+		const v = validateHttpJob(input);
+		if ('error' in v) throw new Error(v.error);
+		const enabled = input.enabled !== false;
+		const now = new Date().toISOString();
+		const next = enabled ? nextRun(v.cronExpr, v.timezone) : null;
+		const headersJson = JSON.stringify(v.headers);
 
-	const existing = await db
-		.prepare(
-			"SELECT id FROM jobs WHERE target = 'http' AND source = 'manual' AND name = ? ORDER BY created_at ASC LIMIT 1"
-		)
-		.bind(v.name)
-		.first<{ id: string }>();
-	if (existing) {
-		if (input.ifNotExists) {
+		const existing = await db
+			.prepare(
+				"SELECT id FROM jobs WHERE target = 'http' AND source = 'manual' AND name = ? ORDER BY created_at ASC LIMIT 1"
+			)
+			.bind(v.name)
+			.first<{ id: string }>();
+		if (existing) {
+			if (input.ifNotExists) {
+				const job = await getJob(db, existing.id);
+				if (!job) throw new Error('failed to load HTTP job');
+				return { job, created: false };
+			}
+			await db
+				.prepare(
+					`UPDATE jobs SET url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
+					 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?,
+					 enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
+				)
+				.bind(
+					v.url,
+					v.cronExpr,
+					v.timezone,
+					headersJson,
+					v.timeoutMs,
+					v.expectBodyPrefix,
+					v.method,
+					v.body,
+					v.expectedStatus,
+					enabled ? 1 : 0,
+					next,
+					now,
+					existing.id
+				)
+				.run();
 			const job = await getJob(db, existing.id);
 			if (!job) throw new Error('failed to load HTTP job');
+			await recordAudit(
+				db,
+				actor,
+				'job.upserted',
+				'job',
+				job.id,
+				`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'} (upsert by name)`
+			);
 			return { job, created: false };
 		}
+
+		const id = crypto.randomUUID();
 		await db
 			.prepare(
-				`UPDATE jobs SET url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
-				 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?,
-				 enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
+				`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
+				 command, url, headers, timeout_ms, expect_body_prefix, method, body, expected_status, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+				 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
 			)
 			.bind(
-				v.url,
+				id,
+				v.name,
 				v.cronExpr,
 				v.timezone,
+				v.url,
 				headersJson,
 				v.timeoutMs,
 				v.expectBodyPrefix,
@@ -675,58 +718,21 @@ export async function createHttpJob(
 				enabled ? 1 : 0,
 				next,
 				now,
-				existing.id
+				now
 			)
 			.run();
-		const job = await getJob(db, existing.id);
-		if (!job) throw new Error('failed to load HTTP job');
+		const job = await getJob(db, id);
+		if (!job) throw new Error('failed to create HTTP job');
 		await recordAudit(
 			db,
 			actor,
-			'job.upserted',
+			'job.created',
 			'job',
 			job.id,
-			`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'} (upsert by name)`
+			`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'}`
 		);
-		return { job, created: false };
-	}
-
-	const id = crypto.randomUUID();
-	await db
-		.prepare(
-			`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-			 command, url, headers, timeout_ms, expect_body_prefix, method, body, expected_status, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-			 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
-		)
-		.bind(
-			id,
-			v.name,
-			v.cronExpr,
-			v.timezone,
-			v.url,
-			headersJson,
-			v.timeoutMs,
-			v.expectBodyPrefix,
-			v.method,
-			v.body,
-			v.expectedStatus,
-			enabled ? 1 : 0,
-			next,
-			now,
-			now
-		)
-		.run();
-	const job = await getJob(db, id);
-	if (!job) throw new Error('failed to create HTTP job');
-	await recordAudit(
-		db,
-		actor,
-		'job.created',
-		'job',
-		job.id,
-		`HTTP job "${job.name}" ${enabled ? 'enabled' : 'disabled'}`
-	);
-	return { job, created: true };
+		return { job, created: true };
+	});
 }
 
 export interface PatchJobInput {
@@ -762,117 +768,120 @@ export async function patchJob(
 	patch: PatchJobInput,
 	actor: AuditActor = { kind: 'session' }
 ): Promise<Job | { error: string }> {
-	const job = await getJobRaw(db, id);
-	if (!job) return { error: 'job not found' };
-	const now = new Date().toISOString();
-	let { name, url, cronExpr, timezone } = job;
-	let headers = job.headers;
-	let timeoutMs = job.timeoutMs;
-	let expectBodyPrefix = job.expectBodyPrefix;
-	let method = job.method;
-	let body = job.body;
-	let expectedStatus = job.expectedStatus;
-	const editsDefinition =
-		patch.name !== undefined ||
-		patch.url !== undefined ||
-		patch.cronExpr !== undefined ||
-		patch.timezone !== undefined ||
-		patch.headers !== undefined ||
-		patch.timeoutMs !== undefined ||
-		patch.timeoutSeconds !== undefined ||
-		patch.expectBodyPrefix !== undefined ||
-		patch.method !== undefined ||
-		patch.body !== undefined ||
-		patch.expectedStatus !== undefined;
-	if (editsDefinition) {
-		if (job.target !== 'http') {
-			return {
-				error:
-					'only HTTP jobs can be edited here — local/cloud definitions are owned by sync/import'
-			};
+	return withDbSpan('patch_job', async () => {
+		const job = await getJobRaw(db, id);
+		if (!job) return { error: 'job not found' };
+		const now = new Date().toISOString();
+		let { name, url, cronExpr, timezone } = job;
+		let headers = job.headers;
+		let timeoutMs = job.timeoutMs;
+		let expectBodyPrefix = job.expectBodyPrefix;
+		let method = job.method;
+		let body = job.body;
+		let expectedStatus = job.expectedStatus;
+		const editsDefinition =
+			patch.name !== undefined ||
+			patch.url !== undefined ||
+			patch.cronExpr !== undefined ||
+			patch.timezone !== undefined ||
+			patch.headers !== undefined ||
+			patch.timeoutMs !== undefined ||
+			patch.timeoutSeconds !== undefined ||
+			patch.expectBodyPrefix !== undefined ||
+			patch.method !== undefined ||
+			patch.body !== undefined ||
+			patch.expectedStatus !== undefined;
+		if (editsDefinition) {
+			if (job.target !== 'http') {
+				return {
+					error:
+						'only HTTP jobs can be edited here — local/cloud definitions are owned by sync/import'
+				};
+			}
+			const v = validateHttpJob({
+				name: patch.name ?? job.name,
+				url: patch.url ?? job.url ?? '',
+				cronExpr: patch.cronExpr ?? job.cronExpr ?? '',
+				timezone: patch.timezone ?? job.timezone,
+				headers: patch.headers ?? job.headers,
+				timeoutMs: patch.timeoutMs ?? job.timeoutMs,
+				timeoutSeconds: patch.timeoutSeconds,
+				expectBodyPrefix:
+					patch.expectBodyPrefix !== undefined ? patch.expectBodyPrefix : job.expectBodyPrefix,
+				method: patch.method ?? job.method,
+				body: patch.body !== undefined ? patch.body : job.body,
+				expectedStatus:
+					patch.expectedStatus !== undefined ? patch.expectedStatus : job.expectedStatus
+			});
+			if ('error' in v) return v;
+			({
+				name,
+				url,
+				cronExpr,
+				timezone,
+				headers,
+				timeoutMs,
+				expectBodyPrefix,
+				method,
+				body,
+				expectedStatus
+			} = v);
 		}
-		const v = validateHttpJob({
-			name: patch.name ?? job.name,
-			url: patch.url ?? job.url ?? '',
-			cronExpr: patch.cronExpr ?? job.cronExpr ?? '',
-			timezone: patch.timezone ?? job.timezone,
-			headers: patch.headers ?? job.headers,
-			timeoutMs: patch.timeoutMs ?? job.timeoutMs,
-			timeoutSeconds: patch.timeoutSeconds,
-			expectBodyPrefix:
-				patch.expectBodyPrefix !== undefined ? patch.expectBodyPrefix : job.expectBodyPrefix,
-			method: patch.method ?? job.method,
-			body: patch.body !== undefined ? patch.body : job.body,
-			expectedStatus: patch.expectedStatus !== undefined ? patch.expectedStatus : job.expectedStatus
-		});
-		if ('error' in v) return v;
-		({
-			name,
-			url,
-			cronExpr,
-			timezone,
-			headers,
-			timeoutMs,
-			expectBodyPrefix,
-			method,
-			body,
-			expectedStatus
-		} = v);
-	}
-	const enabled = patch.enabled ?? job.enabled;
-	await db
-		.prepare(
-			`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
+		const enabled = patch.enabled ?? job.enabled;
+		await db
+			.prepare(
+				`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
 			 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?, enabled = ?,
 			 next_run_at = CASE WHEN ? = 1 AND ? IS NOT NULL THEN ? ELSE next_run_at END,
 			 updated_at = ? WHERE id = ?`
-		)
-		.bind(
-			name,
-			url,
-			cronExpr,
-			timezone,
-			JSON.stringify(headers),
-			timeoutMs,
-			expectBodyPrefix,
-			method,
-			body,
-			expectedStatus,
-			enabled ? 1 : 0,
-			enabled ? 1 : 0,
-			cronExpr,
-			enabled && cronExpr ? nextRun(cronExpr, timezone) : null,
-			now,
-			id
-		)
-		.run();
-	const updated = await getJob(db, id);
-	if (!updated) return { error: 'job not found' };
-	// Audit field NAMES only — never values (headers/url may carry secrets).
-	const changedFields = Object.keys(patch).filter(
-		(k) => patch[k as keyof PatchJobInput] !== undefined
-	);
-	if (editsDefinition) {
-		await recordAudit(
-			db,
-			actor,
-			'job.patched',
-			'job',
-			id,
-			`Job "${updated.name}" patched fields: ${changedFields.join(', ') || '(none)'}`
+			)
+			.bind(
+				name,
+				url,
+				cronExpr,
+				timezone,
+				JSON.stringify(headers),
+				timeoutMs,
+				expectBodyPrefix,
+				method,
+				body,
+				expectedStatus,
+				enabled ? 1 : 0,
+				enabled ? 1 : 0,
+				cronExpr,
+				enabled && cronExpr ? nextRun(cronExpr, timezone) : null,
+				now,
+				id
+			)
+			.run();
+		const updated = await getJob(db, id);
+		if (!updated) return { error: 'job not found' };
+		// Audit field NAMES only — never values (headers/url may carry secrets).
+		const changedFields = Object.keys(patch).filter(
+			(k) => patch[k as keyof PatchJobInput] !== undefined
 		);
-	}
-	if (patch.enabled !== undefined && patch.enabled !== job.enabled) {
-		await recordAudit(
-			db,
-			actor,
-			patch.enabled ? 'job.enabled' : 'job.disabled',
-			'job',
-			id,
-			`Job "${updated.name}" ${patch.enabled ? 'enabled' : 'disabled'}`
-		);
-	}
-	return updated;
+		if (editsDefinition) {
+			await recordAudit(
+				db,
+				actor,
+				'job.patched',
+				'job',
+				id,
+				`Job "${updated.name}" patched fields: ${changedFields.join(', ') || '(none)'}`
+			);
+		}
+		if (patch.enabled !== undefined && patch.enabled !== job.enabled) {
+			await recordAudit(
+				db,
+				actor,
+				patch.enabled ? 'job.enabled' : 'job.disabled',
+				'job',
+				id,
+				`Job "${updated.name}" ${patch.enabled ? 'enabled' : 'disabled'}`
+			);
+		}
+		return updated;
+	});
 }
 
 export async function deleteJob(
@@ -880,19 +889,21 @@ export async function deleteJob(
 	id: string,
 	actor: AuditActor = { kind: 'session' }
 ): Promise<boolean> {
-	const job = await getJob(db, id);
-	if (!job) return false;
-	await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(id).run();
-	await db.prepare('DELETE FROM jobs WHERE id = ?').bind(id).run();
-	await recordAudit(
-		db,
-		actor,
-		'job.deleted',
-		'job',
-		id,
-		`Job "${job.name}" (${job.target}/${job.source}) deleted with its runs`
-	);
-	return true;
+	return withDbSpan('delete_job', async () => {
+		const job = await getJob(db, id);
+		if (!job) return false;
+		await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(id).run();
+		await db.prepare('DELETE FROM jobs WHERE id = ?').bind(id).run();
+		await recordAudit(
+			db,
+			actor,
+			'job.deleted',
+			'job',
+			id,
+			`Job "${job.name}" (${job.target}/${job.source}) deleted with its runs`
+		);
+		return true;
+	});
 }
 
 export async function setJobEnabled(
@@ -957,23 +968,25 @@ export async function verifyToken(
 
 export async function listTokens(db: Db): Promise<TokenInfo[]> {
 	if (!db) return [];
-	try {
-		const res = await db
-			.prepare(
-				'SELECT id, label, machine_id, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC'
-			)
-			.all<Record<string, unknown>>();
-		return (res.results ?? []).map((r) => ({
-			id: String(r['id']),
-			label: String(r['label'] ?? ''),
-			machineId: (r['machine_id'] as string | null) ?? null,
-			createdAt: String(r['created_at'] ?? ''),
-			lastUsedAt: (r['last_used_at'] as string | null) ?? null
-		}));
-	} catch (err) {
-		console.error('listTokens failed:', err);
-		return [];
-	}
+	return withDbSpan('list_tokens', async () => {
+		try {
+			const res = await db
+				.prepare(
+					'SELECT id, label, machine_id, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC'
+				)
+				.all<Record<string, unknown>>();
+			return (res.results ?? []).map((r) => ({
+				id: String(r['id']),
+				label: String(r['label'] ?? ''),
+				machineId: (r['machine_id'] as string | null) ?? null,
+				createdAt: String(r['created_at'] ?? ''),
+				lastUsedAt: (r['last_used_at'] as string | null) ?? null
+			}));
+		} catch (err) {
+			console.error('listTokens failed:', err);
+			return [];
+		}
+	});
 }
 
 export async function createToken(
@@ -982,26 +995,28 @@ export async function createToken(
 	machineId: string | null,
 	actor: AuditActor = { kind: 'session' }
 ): Promise<string> {
-	const { newToken } = await import('./auth');
-	const token = newToken();
-	const now = new Date().toISOString();
-	const tokenId = crypto.randomUUID();
-	await db
-		.prepare(
-			'INSERT INTO api_tokens (id, machine_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)'
-		)
-		.bind(tokenId, machineId, label, hashToken(token), now)
-		.run();
-	// Label + bound machine only — never the token or its hash.
-	await recordAudit(
-		db,
-		actor,
-		'token.created',
-		'api_token',
-		tokenId,
-		`Machine token "${label.slice(0, 80)}" created${machineId ? ' bound to a machine' : ''}`
-	);
-	return token;
+	return withDbSpan('create_token', async () => {
+		const { newToken } = await import('./auth');
+		const token = newToken();
+		const now = new Date().toISOString();
+		const tokenId = crypto.randomUUID();
+		await db
+			.prepare(
+				'INSERT INTO api_tokens (id, machine_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)'
+			)
+			.bind(tokenId, machineId, label, hashToken(token), now)
+			.run();
+		// Label + bound machine only — never the token or its hash.
+		await recordAudit(
+			db,
+			actor,
+			'token.created',
+			'api_token',
+			tokenId,
+			`Machine token "${label.slice(0, 80)}" created${machineId ? ' bound to a machine' : ''}`
+		);
+		return token;
+	});
 }
 
 export async function upsertMachine(
