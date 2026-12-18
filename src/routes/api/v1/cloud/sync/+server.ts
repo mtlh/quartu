@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { getDb } from '#lib/server/platform';
 import { syncCloudJobs, verifyToken, type SyncJobInput } from '#lib/server/db';
+import { withSpan } from '#lib/telemetry';
 
 interface Body {
 	jobs?: SyncJobInput[];
@@ -30,10 +31,20 @@ export const POST: RequestHandler = async ({ request }) => {
 			return json({ error: 'each job needs nativeId, name and cronExpr' }, { status: 400 });
 		}
 	}
-	const accepted = await syncCloudJobs(db, body.jobs, {
-		kind: 'machine',
-		ref: verified.machineId ?? verified.tokenId
-	});
+	const jobs = body.jobs;
+	const accepted = (await withSpan(
+		'quartu.sync.cloud_apply',
+		{
+			'quartu.component': 'api',
+			'quartu.operation': 'cloud_sync',
+			'quartu.provider': 'registry'
+		},
+		() =>
+			syncCloudJobs(db, jobs, {
+				kind: 'machine',
+				ref: verified.machineId ?? verified.tokenId
+			})
+	)) as number;
 	const jobIds: Record<string, string> = {};
 	if (accepted > 0) {
 		const rows = await db

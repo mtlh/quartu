@@ -45,6 +45,7 @@ import type {
 export { computeRunSeries } from '#lib/run-series';
 export type { RunSeries, RunSeriesBucket, RunSeriesOptions } from '#lib/run-series';
 import { hashToken } from './auth';
+import { withSpan } from '#lib/telemetry';
 
 export type Db = D1Database | undefined;
 
@@ -415,14 +416,31 @@ export async function loadDashboard(
 		const statsPromise = getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS));
 		const jobStatsPromise = listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>);
 		const seriesPromise = getRunSeries(db, { jobId }).catch(() => emptyRunSeries());
-		const [jobsRes, runsRes, machRes, overviewStats, jobStats, series] = await Promise.all([
-			jobsPromise,
-			runsPromise,
-			machinesPromise,
-			statsPromise,
-			jobStatsPromise,
-			seriesPromise
-		]);
+		const [jobsRes, runsRes, machRes, overviewStats, jobStats, series] = (await withSpan(
+			'quartu.db.load_dashboard',
+			{
+				'db.system': 'd1',
+				'db.operation': 'load_dashboard',
+				'quartu.component': 'db',
+				'quartu.operation': 'load_dashboard'
+			},
+			() =>
+				Promise.all([
+					jobsPromise,
+					runsPromise,
+					machinesPromise,
+					statsPromise,
+					jobStatsPromise,
+					seriesPromise
+				])
+		)) as [
+			Awaited<typeof jobsPromise>,
+			Awaited<typeof runsPromise>,
+			Awaited<typeof machinesPromise>,
+			Awaited<typeof statsPromise>,
+			Awaited<typeof jobStatsPromise>,
+			Awaited<typeof seriesPromise>
+		];
 		const jobs = (jobsRes.results ?? []).map((r) => rowToJob(r));
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
@@ -830,16 +848,27 @@ export async function verifyToken(
 	token: string
 ): Promise<{ machineId: string | null; tokenId: string } | null> {
 	if (!db) return null;
-	const row = await db
-		.prepare('SELECT id, machine_id FROM api_tokens WHERE token_hash = ?')
-		.bind(hashToken(token))
-		.first<{ id: string; machine_id: string | null }>();
-	if (!row) return null;
-	await db
-		.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
-		.bind(new Date().toISOString(), row.id)
-		.run();
-	return { machineId: row.machine_id, tokenId: row.id };
+	return withSpan(
+		'quartu.db.verify_token',
+		{
+			'db.system': 'd1',
+			'db.operation': 'verify_token',
+			'quartu.component': 'db',
+			'quartu.operation': 'verify_token'
+		},
+		async () => {
+			const row = await db
+				.prepare('SELECT id, machine_id FROM api_tokens WHERE token_hash = ?')
+				.bind(hashToken(token))
+				.first<{ id: string; machine_id: string | null }>();
+			if (!row) return null;
+			await db
+				.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?')
+				.bind(new Date().toISOString(), row.id)
+				.run();
+			return { machineId: row.machine_id, tokenId: row.id };
+		}
+	);
 }
 
 export async function listTokens(db: Db): Promise<TokenInfo[]> {
@@ -1285,43 +1314,54 @@ export async function recordRun(
 ): Promise<string | null> {
 	// Machine-scoped only: an unbound token must not forge runs for any machine.
 	if (!input.machineId) return null;
-	const job = await db
-		.prepare(
-			'SELECT id FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1'
-		)
-		.bind(input.machineId, input.nativeId)
-		.first<{ id: string }>();
-	if (!job) return null;
-	const id = crypto.randomUUID();
-	const now = new Date().toISOString();
-	// Insert + job update are independent writes — one batch, one round trip.
-	await db.batch([
-		db
-			.prepare(
-				`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, trigger, stdout_truncated, stderr_truncated, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-			)
-			.bind(
-				id,
-				job.id,
-				input.startedAt,
-				input.finishedAt,
-				input.exitCode,
-				input.trigger,
-				// Local run output never leaves the machine (metadata-only):
-				// stored empty even if a client sends it.
-				'',
-				'',
-				now
-			),
-		db
-			// Local runs have no HTTP status — clear any stale code from an earlier HTTP run.
-			.prepare(
-				'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = NULL, updated_at = ? WHERE id = ?'
-			)
-			.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
-	]);
-	return id;
+	return withSpan(
+		'quartu.db.record_run',
+		{
+			'db.system': 'd1',
+			'db.operation': 'record_run',
+			'quartu.component': 'db',
+			'quartu.operation': 'record_run'
+		},
+		async () => {
+			const job = await db
+				.prepare(
+					'SELECT id FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1'
+				)
+				.bind(input.machineId, input.nativeId)
+				.first<{ id: string }>();
+			if (!job) return null;
+			const id = crypto.randomUUID();
+			const now = new Date().toISOString();
+			// Insert + job update are independent writes — one batch, one round trip.
+			await db.batch([
+				db
+					.prepare(
+						`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, trigger, stdout_truncated, stderr_truncated, created_at)
+						 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					)
+					.bind(
+						id,
+						job.id,
+						input.startedAt,
+						input.finishedAt,
+						input.exitCode,
+						input.trigger,
+						// Local run output never leaves the machine (metadata-only):
+						// stored empty even if a client sends it.
+						'',
+						'',
+						now
+					),
+				db
+					// Local runs have no HTTP status — clear any stale code from an earlier HTTP run.
+					.prepare(
+						'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = NULL, updated_at = ? WHERE id = ?'
+					)
+					.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
+			]);
+			return id;
+		}
+	);
 }
 
 /* ---------- registry export (versioned, redacted by construction) ---------- */

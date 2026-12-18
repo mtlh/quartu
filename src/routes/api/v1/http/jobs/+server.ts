@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { createHttpJob, getDb, validateHttpJob, verifyToken } from '#lib/server/db';
+import { withSpan } from '#lib/telemetry';
 
 interface Body {
 	name?: string;
@@ -60,20 +61,29 @@ export const POST: RequestHandler = async ({ request }) => {
 	if ('error' in v) return json({ error: v.error }, { status: 400 });
 	// Idempotent upsert-by-name (scripted setup re-runs must not duplicate):
 	// same name updates in place unless ifNotExists asks to leave it alone.
-	const { job, created } = await createHttpJob(
-		db,
+	const { job, created } = (await withSpan(
+		'quartu.http_job.upsert',
 		{
-			...input,
-			headers: v.headers,
-			timeoutMs: v.timeoutMs,
-			expectBodyPrefix: v.expectBodyPrefix,
-			method: v.method,
-			body: v.body,
-			expectedStatus: v.expectedStatus,
-			enabled: body.enabled !== false,
-			ifNotExists: body.ifNotExists === true
+			'quartu.component': 'api',
+			'quartu.operation': 'upsert_http_job',
+			'quartu.provider': 'registry'
 		},
-		{ kind: 'machine', ref: verified.machineId ?? verified.tokenId }
-	);
+		() =>
+			createHttpJob(
+				db,
+				{
+					...input,
+					headers: v.headers,
+					timeoutMs: v.timeoutMs,
+					expectBodyPrefix: v.expectBodyPrefix,
+					method: v.method,
+					body: v.body,
+					expectedStatus: v.expectedStatus,
+					enabled: body.enabled !== false,
+					ifNotExists: body.ifNotExists === true
+				},
+				{ kind: 'machine', ref: verified.machineId ?? verified.tokenId }
+			)
+	)) as Awaited<ReturnType<typeof createHttpJob>>;
 	return json({ job, created }, { status: created ? 201 : 200 });
 };
