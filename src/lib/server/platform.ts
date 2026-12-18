@@ -14,10 +14,17 @@ export interface QuartuEnv {
 	QUARTU_ALERT_WEBHOOK_URL?: string;
 	/** Local-dev only: serve pages without GitHub OAuth sign-in. Never set in production. */
 	QUARTU_ALLOW_OPEN?: string;
+	/**
+	 * Standard OTEL_* env vars (e.g. OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+	 * OTEL_EXPORTER_OTLP_HEADERS) are read lazily by the telemetry module.
+	 * Secrets stay server-side in Worker bindings; never import telemetry in
+	 * client code.
+	 */
+	[key: string]: unknown;
 }
 
 export function cloudflareEnv(): QuartuEnv {
-	return env as QuartuEnv;
+	return env as unknown as QuartuEnv;
 }
 
 export function getDb(): D1Database | undefined {

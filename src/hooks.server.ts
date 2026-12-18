@@ -4,6 +4,7 @@ import { redirect } from '@sveltejs/kit';
 import { SESSION_COOKIE, githubConfig } from '#lib/server/auth';
 import { getDb } from '#lib/server/platform';
 import { verifySession } from '#lib/server/sessions';
+import { traceRequest } from '#lib/server/telemetry';
 
 const securityHeaders = {
 	'X-Content-Type-Options': 'nosniff',
@@ -15,7 +16,7 @@ const securityHeaders = {
 	'Cross-Origin-Resource-Policy': 'same-origin'
 };
 
-export const handle: Handle = async ({ event, resolve }) => {
+const handleRequest: Handle = async ({ event, resolve }) => {
 	const env = cloudflareEnv();
 	const path = event.url.pathname;
 	const isApi = path.startsWith('/api/');
@@ -65,3 +66,6 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	return response;
 };
+
+export const handle: Handle = ({ event, resolve }) =>
+	traceRequest(event, () => handleRequest({ event, resolve }));

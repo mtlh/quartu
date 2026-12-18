@@ -10,3 +10,21 @@ QUARTU_ALLOW_OPEN=1
 # QUARTU_GITHUB_CLIENT_ID=
 # QUARTU_GITHUB_CLIENT_SECRET=
 # QUARTU_ALLOWED_GITHUB_USERS=mtlh
+
+# --- Opt-in OpenTelemetry / pulse-trace tracing (optional, no-op when unset) ---
+# Leave OTEL_EXPORTER_OTLP_TRACES_ENDPOINT unset to disable tracing completely.
+# OTEL_EXPORTER_OTLP_HEADERS contains the pulse-trace ingest key: keep it in
+# this gitignored file locally and use `wrangler secret put` in production.
+# OTEL_SERVICE_NAME=quartu
+# OTEL_RESOURCE_ATTRIBUTES=deployment.environment=local,service.version=0.1.0
+# OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://pulse-trace.matthewtlharvey.workers.dev/v1/traces
+# OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+# OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer ptk_<project-ingest-key>
+# OTEL_EXPORTER_OTLP_COMPRESSION=gzip
+# OTEL_BSP_MAX_EXPORT_BATCH_SIZE=512
+# OTEL_BSP_SCHEDULE_DELAY=5000
+# OTEL_BSP_MAX_QUEUE_SIZE=2048
+# OTEL_BSP_EXPORT_TIMEOUT=30000
+# OTEL_TRACES_SAMPLER=parentbased_traceidratio
+# OTEL_TRACES_SAMPLER_ARG=1.0
+# OTEL_SDK_DISABLED=true

@@ -19,6 +19,13 @@ import {
 } from '../../../src/lib/http-job.ts';
 import { DAY_MS } from '../../../src/lib/run-series.ts';
 import { normalizeHttpStatusCode } from '../../../src/lib/status-code.ts';
+import {
+	collectTelemetryEnv,
+	SPAN_KIND,
+	SPAN_STATUS,
+	startTelemetry,
+	withSpan
+} from '../../../src/lib/telemetry.ts';
 
 interface Env {
 	DB: D1Database;
@@ -28,6 +35,8 @@ interface Env {
 	 * "0" disables cleanup entirely. Set via wrangler vars/secrets.
 	 */
 	QUARTU_RUN_RETENTION_DAYS?: string;
+	/** Standard OTEL_* tracing env vars are read lazily by the telemetry core. */
+	[key: string]: unknown;
 }
 
 export const RUN_RETENTION_DEFAULT_DAYS = 90;
@@ -157,12 +166,26 @@ async function alert(env: Env, payload: Record<string, unknown>): Promise<void> 
 	const url = env.QUARTU_ALERT_WEBHOOK_URL;
 	if (!url) return;
 	try {
-		await fetch(url, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(payload),
-			signal: AbortSignal.timeout(10_000)
-		});
+		await withSpan(
+			'quartu.alert.webhook',
+			{
+				'quartu.component': 'alert',
+				'quartu.provider': 'webhook',
+				'quartu.operation': 'alert',
+				'http.request.method': 'POST'
+			},
+			async (span) => {
+				const res = await fetch(url, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(payload),
+					signal: AbortSignal.timeout(10_000)
+				});
+				span.setAttribute('http.response.status_code', res.status);
+				if (!res.ok) span.setStatus({ code: SPAN_STATUS.ERROR });
+			},
+			{ kind: SPAN_KIND.CLIENT }
+		);
 	} catch {
 		// Alerts are best-effort; never fail the run recording.
 	}
@@ -188,82 +211,146 @@ async function readBodyCapped(res: Response, limit: number): Promise<string> {
 	return out.slice(0, limit);
 }
 
-async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
-	const startedAt = now.toISOString();
-	let exitCode = 1;
-	let httpStatusCode: number | null = null;
-	let stdout = '';
-	let stderr = '';
+function safeHost(rawUrl: string): string | undefined {
 	try {
-		const method = normalizeStoredHttpMethod(job.method);
-		const expectedStatus = normalizeStoredExpectedStatus(job.expected_status);
-		const res = await fetch(
-			job.url,
-			buildHttpRequestInit({
-				method,
-				body: job.body,
-				headers: jobHeaders(job),
-				timeoutMs: jobTimeoutMs(job)
-			})
-		);
-		httpStatusCode = normalizeHttpStatusCode(res.status);
-		exitCode = isSuccessfulHttpStatus(res.status, expectedStatus) ? 0 : 1;
-		// HEAD responses and 204s have no body to read; skip the capped read
-		// (an expected body-prefix on such a job would then simply not match).
-		const body =
-			method === 'HEAD' || res.status === 204 ? '' : await readBodyCapped(res, BODY_SNIPPET);
-		stdout = `HTTP ${res.status} ${job.url}` + (body ? `\n${body}` : '');
-		if (exitCode !== 0)
-			stderr =
-				expectedStatus !== null
-					? `HTTP ${res.status} (expected ${expectedStatus})`
-					: `HTTP ${res.status}`;
-		// Body-aware success: an expected prefix distinguishes "progressed"
-		// (200 with progress text) from a batch actually completing.
-		const expected = (job.expect_body_prefix ?? '').trim();
-		if (exitCode === 0 && expected && !body.trimStart().startsWith(expected)) {
-			exitCode = 1;
-			stderr = `expected body to start with ${JSON.stringify(expected)}`;
+		const url = new URL(rawUrl);
+		return url.host || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
+	const method = normalizeStoredHttpMethod(job.method);
+	const startedAt = now.toISOString();
+	await withSpan(
+		'quartu.cron.http_job',
+		{
+			'quartu.component': 'cron',
+			'quartu.operation': 'http_job',
+			'quartu.provider': 'http',
+			'http.request.method': method
+		},
+		async (span) => {
+			let exitCode = 1;
+			let httpStatusCode: number | null = null;
+			let stdout = '';
+			let stderr = '';
+			try {
+				const expectedStatus = normalizeStoredExpectedStatus(job.expected_status);
+				// Upstream HTTP-job targets can be secret webhook URLs (token in the
+				// path/query), so the span only records the sanitized host.
+				const host = safeHost(job.url);
+				const res = await withSpan(
+					'quartu.http_job.fetch',
+					{
+						'quartu.provider': 'http',
+						'quartu.operation': 'fetch',
+						'http.request.method': method,
+						...(host ? { 'server.address': host } : {})
+					},
+					async (fetchSpan) => {
+						const response = await fetch(
+							job.url,
+							buildHttpRequestInit({
+								method,
+								body: job.body,
+								headers: jobHeaders(job),
+								timeoutMs: jobTimeoutMs(job)
+							})
+						);
+						fetchSpan.setAttribute('http.response.status_code', response.status);
+						if (response.status >= 400) {
+							fetchSpan.setAttribute('quartu.outcome', 'error');
+							fetchSpan.setStatus({ code: SPAN_STATUS.ERROR });
+						} else {
+							fetchSpan.setAttribute('quartu.outcome', 'ok');
+							fetchSpan.setStatus({ code: SPAN_STATUS.OK });
+						}
+						return response;
+					},
+					{ kind: SPAN_KIND.CLIENT }
+				);
+				httpStatusCode = normalizeHttpStatusCode(res.status);
+				exitCode = isSuccessfulHttpStatus(res.status, expectedStatus) ? 0 : 1;
+				// HEAD responses and 204s have no body to read; skip the capped read
+				// (an expected body-prefix on such a job would then simply not match).
+				const body =
+					method === 'HEAD' || res.status === 204 ? '' : await readBodyCapped(res, BODY_SNIPPET);
+				stdout = `HTTP ${res.status} ${job.url}` + (body ? `\n${body}` : '');
+				if (exitCode !== 0)
+					stderr =
+						expectedStatus !== null
+							? `HTTP ${res.status} (expected ${expectedStatus})`
+							: `HTTP ${res.status}`;
+				// Body-aware success: an expected prefix distinguishes "progressed"
+				// (200 with progress text) from a batch actually completing.
+				const expected = (job.expect_body_prefix ?? '').trim();
+				if (exitCode === 0 && expected && !body.trimStart().startsWith(expected)) {
+					exitCode = 1;
+					stderr = `expected body to start with ${JSON.stringify(expected)}`;
+				}
+			} catch (err) {
+				stderr = err instanceof Error ? err.message : String(err);
+			}
+			const finishedAt = new Date().toISOString();
+			const id = crypto.randomUUID();
+			await withSpan(
+				'quartu.db.record_run',
+				{
+					'db.system': 'd1',
+					'db.operation': 'record_run',
+					'quartu.component': 'db',
+					'quartu.operation': 'record_run'
+				},
+				async () => {
+					await env.DB.prepare(
+						`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, http_status_code, trigger, stdout_truncated, stderr_truncated, created_at)
+						 VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)`
+					)
+						.bind(
+							id,
+							job.id,
+							startedAt,
+							finishedAt,
+							exitCode,
+							httpStatusCode,
+							stdout.slice(0, RUN_OUTPUT_MAX_CHARS),
+							stderr.slice(0, RUN_OUTPUT_MAX_CHARS),
+							finishedAt
+						)
+						.run();
+					const next = nextRun(job.cron_expr, job.timezone, now);
+					await env.DB.prepare(
+						'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
+					)
+						.bind(
+							startedAt,
+							exitCode === 0 ? 'ok' : 'failed',
+							httpStatusCode,
+							next,
+							finishedAt,
+							job.id
+						)
+						.run();
+				}
+			);
+			span.setAttribute('quartu.outcome', exitCode === 0 ? 'ok' : 'error');
+			if (exitCode !== 0) span.setStatus({ code: SPAN_STATUS.ERROR });
+			if (exitCode !== 0) {
+				await alert(env, {
+					source: 'quartu-cron',
+					jobId: job.id,
+					jobName: job.name,
+					url: job.url,
+					exitCode,
+					httpStatusCode,
+					stderr,
+					at: finishedAt
+				});
+			}
 		}
-	} catch (err) {
-		stderr = err instanceof Error ? err.message : String(err);
-	}
-	const finishedAt = new Date().toISOString();
-	const id = crypto.randomUUID();
-	await env.DB.prepare(
-		`INSERT INTO runs (id, job_id, started_at, finished_at, exit_code, http_status_code, trigger, stdout_truncated, stderr_truncated, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)`
-	)
-		.bind(
-			id,
-			job.id,
-			startedAt,
-			finishedAt,
-			exitCode,
-			httpStatusCode,
-			stdout.slice(0, RUN_OUTPUT_MAX_CHARS),
-			stderr.slice(0, RUN_OUTPUT_MAX_CHARS),
-			finishedAt
-		)
-		.run();
-	const next = nextRun(job.cron_expr, job.timezone, now);
-	await env.DB.prepare(
-		'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
-	)
-		.bind(startedAt, exitCode === 0 ? 'ok' : 'failed', httpStatusCode, next, finishedAt, job.id)
-		.run();
-	if (exitCode !== 0) {
-		await alert(env, {
-			source: 'quartu-cron',
-			jobId: job.id,
-			jobName: job.name,
-			url: job.url,
-			exitCode,
-			httpStatusCode,
-			stderr,
-			at: finishedAt
-		});
-	}
+	);
 }
 
 async function runDue(env: Env): Promise<void> {
@@ -299,7 +386,14 @@ async function runDue(env: Env): Promise<void> {
 
 export default {
 	async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-		ctx.waitUntil(runDue(env));
+		const telemetry = startTelemetry(
+			collectTelemetryEnv(env as unknown as Record<string, unknown>)
+		);
+		ctx.waitUntil(
+			runDue(env).finally(async () => {
+				await telemetry.flush();
+			})
+		);
 		ctx.waitUntil(maybePruneOldRuns(env));
 	}
 };

@@ -106,6 +106,64 @@ Web sign-in is GitHub OAuth (allow-listed usernames) with hashed, revocable sess
 local demo); production needs `QUARTU_GITHUB_CLIENT_ID`, `QUARTU_GITHUB_CLIENT_SECRET` and
 `QUARTU_ALLOWED_GITHUB_USERS` set on the Worker.
 
+## Tracing (opt-in)
+
+Quartu can export OpenTelemetry traces over OTLP/HTTP JSON to
+[pulse-trace](https://pulse-trace.matthewtlharvey.workers.dev). Tracing is off by
+default: with `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` unset, the telemetry module
+returns before creating any span, context or exporter request (set
+`OTEL_SDK_DISABLED=true` for a hard off switch even if the endpoint is set).
+
+| Variable                                          | Example / default                                                    | Notes                                                                                                               |
+| ------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`              | `https://pulse-trace.matthewtlharvey.workers.dev/v1/traces`          | Setting it enables tracing.                                                                                         |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`                     | `http/json`                                                          | Required; pulse-trace rejects protobuf/gRPC with `415`.                                                             |
+| `OTEL_EXPORTER_OTLP_HEADERS`                      | `Authorization=Bearer ptk_…`                                         | **Secret** pulse-trace ingest key. Worker secret only; never commit it.                                             |
+| `OTEL_EXPORTER_OTLP_COMPRESSION`                  | `gzip`                                                               | Optional; `none` by default. `OTEL_EXPORTER_OTLP_TRACES_*` variants override.                                       |
+| `OTEL_SERVICE_NAME`                               | `quartu`                                                             | Resource service name.                                                                                              |
+| `OTEL_RESOURCE_ATTRIBUTES`                        | `deployment.environment=production,service.version=0.1.0`            | Only `service.name`, `service.version` and `deployment.environment*` keys are kept.                                 |
+| `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG` | `parentbased_traceidratio` / `1.0`                                   | Standard OTel sampler env; defaults to `parentbased_always_on`.                                                     |
+| `OTEL_BSP_*`                                      | `OTEL_BSP_MAX_EXPORT_BATCH_SIZE=512`, `OTEL_BSP_SCHEDULE_DELAY=5000` | Queue/batch/delay/timeout settings (`MAX_QUEUE_SIZE`, `MAX_EXPORT_BATCH_SIZE`, `SCHEDULE_DELAY`, `EXPORT_TIMEOUT`). |
+| `OTEL_SDK_DISABLED`                               | `true`                                                               | Hard off switch even when the endpoint is set.                                                                      |
+
+Unlike the Node Next.js reference implementation, Quartu runs on Cloudflare Workers, so
+[`src/lib/telemetry.ts`](src/lib/telemetry.ts) is a small dependency-free OTLP/HTTP JSON
+implementation: it creates W3C-compatible trace/span ids, honours the standard sampler and
+resource/header env vars, gzips with `CompressionStream` and sends one `POST` per trace group.
+Spans cover the web Worker's SvelteKit request root (`METHOD /route` from the stable route id),
+DB/auth/session operations, GitHub OAuth token/profile fetches, alert webhooks, and each fired
+HTTP job in `quartu-cron` (with the target host only — never the job's URL path/query). No
+browser/client code is instrumented and the ingest key is only read server-side from Worker
+env/bindings.
+
+Privacy and trace quality are enforced before export:
+
+- An attribute allowlist keeps only HTTP/URL/DB/RPC/messaging/error and `quartu.*` semantic
+  attributes; unknown attributes (auth headers, cookies, bodies, SQL text/params, user ids,
+  search terms, webhook URLs) are dropped even if a caller adds them.
+- URL attributes and span names have userinfo, query strings and fragments stripped; span
+  events, links and status messages are never exported; values are capped like pulse-trace's
+  limits.
+- Trace-aware grouping waits for the local root span and exports every span of a trace id in a
+  single request (pulse-trace upserts per trace id, so a split/partial batch would overwrite the
+  full trace). Late spans re-export the complete trace. After each response the web Worker and
+  `quartu-cron` flush via `waitUntil`, so an edge isolate freezing after the response does not
+  drop buffered spans.
+- Noise-only route-less/proxy/middleware/cold-start/bootstrap traces and low-value framework
+  lifecycle spans are filtered out; route/render/execution/handler/fetch/custom spans with stable
+  route metadata are kept, and failure spans (error status, `error.type`, or HTTP ≥ 400) are
+  never dropped.
+
+To enable tracing in production, register the `quartu` project in pulse-trace and mint an ingest
+key (`pt projects add quartu …` / `pt keys create quartu`, or `pt setup project quartu`), then set
+the non-secret variables on **both** the web Worker and `quartu-cron` and set
+`OTEL_EXPORTER_OTLP_HEADERS` as a Worker secret on both (e.g.
+`npx wrangler secret put OTEL_EXPORTER_OTLP_HEADERS` and
+`npx wrangler secret put OTEL_EXPORTER_OTLP_HEADERS -c workers/cron/wrangler.jsonc`). For local
+development put them in gitignored `.dev.vars`; never commit real keys. See [`.env.example`](.env.example)
+and [`.dev.vars.example`](.dev.vars.example). Read traces with `pt traces list quartu` /
+`pt traces show quartu <trace-id> --attrs`.
+
 ## Stack
 
 - SvelteKit 3 + Svelte 5 (runes), TypeScript, SSR via `@sveltejs/adapter-cloudflare`

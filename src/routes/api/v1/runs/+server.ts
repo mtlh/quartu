@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { getDb, listRuns, recordRun, verifyToken } from '#lib/server/db';
 import { cloudflareEnv } from '#lib/server/platform';
+import { SPAN_KIND, SPAN_STATUS, withSpan } from '#lib/telemetry';
 
 interface Body {
 	nativeId?: string;
@@ -62,18 +63,32 @@ export const POST: RequestHandler = async ({ request }) => {
 	const webhook = cloudflareEnv().QUARTU_ALERT_WEBHOOK_URL;
 	if (webhook && body.exitCode !== 0) {
 		try {
-			await fetch(webhook, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					source: 'quartu',
-					jobNativeId: body.nativeId,
-					runId,
-					exitCode: body.exitCode,
-					at: body.finishedAt ?? now
-				}),
-				signal: AbortSignal.timeout(10_000)
-			});
+			await withSpan(
+				'quartu.alert.webhook',
+				{
+					'quartu.component': 'alert',
+					'quartu.provider': 'webhook',
+					'quartu.operation': 'alert',
+					'http.request.method': 'POST'
+				},
+				async (span) => {
+					const res = await fetch(webhook, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({
+							source: 'quartu',
+							jobNativeId: body.nativeId,
+							runId,
+							exitCode: body.exitCode,
+							at: body.finishedAt ?? now
+						}),
+						signal: AbortSignal.timeout(10_000)
+					});
+					span.setAttribute('http.response.status_code', res.status);
+					if (!res.ok) span.setStatus({ code: SPAN_STATUS.ERROR });
+				},
+				{ kind: SPAN_KIND.CLIENT }
+			);
 		} catch {
 			// never fail run reporting because an alert endpoint is down
 		}

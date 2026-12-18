@@ -10,6 +10,7 @@ import {
 	verifyToken,
 	type SyncJobInput
 } from '#lib/server/db';
+import { withSpan } from '#lib/telemetry';
 
 interface Body {
 	machine?: { name?: string; os?: string; cliVersion?: string };
@@ -66,6 +67,14 @@ export const POST: RequestHandler = async ({ request }) => {
 		lastStatus: job.lastStatus ?? null,
 		tags: []
 	}));
-	const jobIds = await syncJobs(db, machineId, forcedJobs);
+	const jobIds = (await withSpan(
+		'quartu.sync.apply',
+		{
+			'quartu.component': 'api',
+			'quartu.operation': 'sync',
+			'quartu.provider': 'registry'
+		},
+		() => syncJobs(db, machineId, forcedJobs)
+	)) as Record<string, string>;
 	return json({ machineId, jobIds, accepted: body.jobs.length });
 };
