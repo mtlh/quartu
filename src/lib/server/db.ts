@@ -914,11 +914,20 @@ export async function setJobEnabled(
 ): Promise<void> {
 	if (!db || id.startsWith('demo-')) return;
 	const job = await getJob(db, id);
+	if (!job) return;
+	const now = new Date().toISOString();
+	// Mirror patchJob: re-enabling recomputes next_run_at from the cron
+	// expression so the UI never shows a stale/past next run after a toggle.
+	const next = enabled && job.cronExpr ? nextRun(job.cronExpr, job.timezone) : null;
 	await db
-		.prepare('UPDATE jobs SET enabled = ?, updated_at = ? WHERE id = ?')
-		.bind(enabled ? 1 : 0, new Date().toISOString(), id)
+		.prepare(
+			`UPDATE jobs SET enabled = ?,
+			 next_run_at = CASE WHEN ? = 1 AND ? IS NOT NULL THEN ? ELSE next_run_at END,
+			 updated_at = ? WHERE id = ?`
+		)
+		.bind(enabled ? 1 : 0, enabled ? 1 : 0, job.cronExpr, next, now, id)
 		.run();
-	if (job && job.enabled !== enabled) {
+	if (job.enabled !== enabled) {
 		await recordAudit(
 			db,
 			actor,
