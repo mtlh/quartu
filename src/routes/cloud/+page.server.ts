@@ -1,9 +1,9 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { createHttpJob, getDb, loadDashboard, validateHttpJob } from '#lib/server/db';
+import { createHttpJob, getDb, loadJobsPage, validateHttpJob } from '#lib/server/db';
 
 export const load: PageServerLoad = async () => {
-	return loadDashboard(getDb(), 'cloud');
+	return loadJobsPage(getDb(), 'cloud');
 };
 
 export const actions: Actions = {

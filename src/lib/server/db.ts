@@ -473,6 +473,84 @@ function demoData(target?: string, jobId?: string): DashboardData {
 	};
 }
 
+export interface JobsPageData {
+	mode: 'live' | 'demo';
+	jobs: Job[];
+}
+
+function demoJobsPage(target?: 'local' | 'cloud'): JobsPageData {
+	const jobs = demoJobs.filter((j) =>
+		target === 'cloud' ? j.target !== 'local' : target === 'local' ? j.target === 'local' : true
+	);
+	return { mode: 'demo', jobs };
+}
+
+/** Lightweight loader for /local and /cloud — jobs only, no runs/stats/series. */
+export async function loadJobsPage(db: Db, target?: 'local' | 'cloud'): Promise<JobsPageData> {
+	if (!db) return demoJobsPage(target);
+	try {
+		const targets =
+			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : undefined;
+		return { mode: 'live', jobs: await listJobsRaw(db, targets) };
+	} catch (err) {
+		console.error('loadJobsPage failed, falling back to demo data:', err);
+		return demoJobsPage(target);
+	}
+}
+
+export interface RunsPageData {
+	mode: 'live' | 'demo';
+	runs: Run[];
+}
+
+/** Lightweight loader for /runs — latest run history only. */
+export async function loadRunsPage(db: Db): Promise<RunsPageData> {
+	if (!db) return { mode: 'demo', runs: demoRuns };
+	try {
+		return { mode: 'live', runs: await listRuns(db) };
+	} catch (err) {
+		console.error('loadRunsPage failed, falling back to demo data:', err);
+		return { mode: 'demo', runs: demoRuns };
+	}
+}
+
+export interface JobPageData {
+	mode: 'live' | 'demo';
+	job: Job | null;
+	stats: RunStats | null;
+	series: RunSeries;
+	runs: Run[];
+}
+
+function demoJobPage(id: string): JobPageData {
+	const job = demoJobs.find((j) => j.id === id) ?? null;
+	const runs = demoRuns.filter((r) => r.jobId === id);
+	return {
+		mode: 'demo',
+		job,
+		stats: runs.length > 0 ? computeRunStats(runs) : null,
+		series: computeRunSeries(runs),
+		runs
+	};
+}
+
+/** Job detail loader: one job + its runs/stats/series, not the whole registry. */
+export async function loadJobPage(db: Db, id: string): Promise<JobPageData> {
+	if (!db) return demoJobPage(id);
+	try {
+		const [job, runs, stats, series] = await Promise.all([
+			getJob(db, id),
+			listRuns(db, { jobId: id }),
+			getRunStats(db, { jobId: id }),
+			getRunSeries(db, { jobId: id })
+		]);
+		return { mode: 'live', job, stats, series, runs };
+	} catch (err) {
+		console.error('loadJobPage failed, falling back to demo data:', err);
+		return demoJobPage(id);
+	}
+}
+
 /* ---------- registry API (shared by web + CLI) ---------- */
 
 export interface ListJobsOptions {
