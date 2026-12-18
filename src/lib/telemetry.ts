@@ -155,7 +155,9 @@ const SAFE_ATTRIBUTE_KEYS = new Set([
 	'quartu.provider',
 	'quartu.operation',
 	'quartu.component',
-	'quartu.outcome'
+	'quartu.outcome',
+	'quartu.job_id',
+	'quartu.job_name'
 ]);
 
 const URL_ATTRIBUTE_KEYS = new Set([
