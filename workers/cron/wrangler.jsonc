@@ -6,6 +6,10 @@
 	"name": "quartu-cron",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-11-15",
+	// global_fetch_strictly_public lets the Worker export OTLP traces to
+	// pulse-trace (same Cloudflare account / workers.dev zone) without the
+	// same-zone fetch restriction turning the export into HTTP 404 / error 1042.
+	"compatibility_flags": ["nodejs_als", "nodejs_compat", "global_fetch_strictly_public"],
 	"triggers": {
 		"crons": ["* * * * *"]
 	},

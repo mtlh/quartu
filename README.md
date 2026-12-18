@@ -153,6 +153,9 @@ Privacy and trace quality are enforced before export:
   lifecycle spans are filtered out; route/render/execution/handler/fetch/custom spans with stable
   route metadata are kept, and failure spans (error status, `error.type`, or HTTP ≥ 400) are
   never dropped.
+- Both Worker configs enable the `global_fetch_strictly_public` compatibility flag: Quartu and
+  pulse-trace are Workers in the same Cloudflare account on `workers.dev`, and without that flag
+  Cloudflare blocks the cross-Worker export `fetch` with HTTP 404 / error 1042.
 
 To enable tracing in production, register the `quartu` project in pulse-trace and mint an ingest
 key (`pt projects add quartu …` / `pt keys create quartu`, or `pt setup project quartu`), then set
