@@ -335,6 +335,9 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 						.run();
 				}
 			);
+			if (httpStatusCode !== null) {
+				span.setAttribute('http.response.status_code', httpStatusCode);
+			}
 			span.setAttribute('quartu.outcome', exitCode === 0 ? 'ok' : 'error');
 			if (exitCode !== 0) span.setStatus({ code: SPAN_STATUS.ERROR });
 			if (exitCode !== 0) {
