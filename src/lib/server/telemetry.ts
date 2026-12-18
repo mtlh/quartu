@@ -16,6 +16,8 @@ import {
 } from '#lib/telemetry';
 import { cloudflareEnv, type QuartuEnv } from './platform';
 
+const HTTP_STATUS_ATTR = 'http.response.status_code';
+
 /**
  * Server-only telemetry glue: reads OTEL_* variables from the Cloudflare
  * Worker env (plus process.env in local dev/tests), starts the tracing core
@@ -26,8 +28,10 @@ import { cloudflareEnv, type QuartuEnv } from './platform';
 
 function processTelemetryEnv(): TelemetryEnv {
 	const out: TelemetryEnv = {};
-	if (typeof process === 'undefined' || !process.env) return out;
-	for (const [key, value] of Object.entries(process.env)) {
+	if (typeof process === 'undefined') return out;
+	const env: NodeJS.ProcessEnv | undefined = (process as { env?: NodeJS.ProcessEnv }).env;
+	if (!env) return out;
+	for (const [key, value] of Object.entries(env)) {
 		if (key.startsWith('OTEL_') && typeof value === 'string') out[key] = value;
 	}
 	return out;
@@ -38,7 +42,7 @@ export function serverTelemetryEnv(env: QuartuEnv = cloudflareEnv()): TelemetryE
 	// uses the Worker's configured endpoint/key.
 	return {
 		...processTelemetryEnv(),
-		...collectTelemetryEnv(env as unknown as Record<string, unknown>)
+		...collectTelemetryEnv(env)
 	};
 }
 
@@ -95,7 +99,7 @@ export async function traceRequest(
 	if (!handle.enabled) return await run();
 
 	const method = event.request.method.toUpperCase();
-	const route = event.route?.id ?? null;
+	const route = event.route.id;
 	const { pathname, attributes } = routeAttributes(event, method, route);
 	const name = route ? `${method} ${route}` : `${method} ${pathname}`;
 	const parent = parseTraceparent(event.request.headers.get('traceparent'));
@@ -107,19 +111,19 @@ export async function traceRequest(
 			async (span) => {
 				try {
 					const res = await run();
-					span.setAttribute('http.response.status_code', res.status);
+					span.setAttribute(HTTP_STATUS_ATTR, res.status);
 					span.setStatus({
 						code: res.status >= 500 ? SPAN_STATUS.ERROR : SPAN_STATUS.OK
 					});
 					return res;
 				} catch (error) {
 					if (isRedirect(error)) {
-						span.setAttribute('http.response.status_code', error.status);
+						span.setAttribute(HTTP_STATUS_ATTR, error.status);
 						span.setStatus({ code: SPAN_STATUS.OK });
 						throw error;
 					}
 					if (isHttpError(error)) {
-						span.setAttribute('http.response.status_code', error.status);
+						span.setAttribute(HTTP_STATUS_ATTR, error.status);
 						span.setStatus({
 							code: error.status >= 500 ? SPAN_STATUS.ERROR : SPAN_STATUS.OK
 						});
@@ -135,7 +139,7 @@ export async function traceRequest(
 				ignoreErrors: (error) => isRedirect(error) || isHttpError(error)
 			}
 		);
-		return response as Response;
+		return response;
 	} finally {
 		scheduleTelemetryFlush();
 	}

@@ -12,15 +12,22 @@ import type { QuartuClient, RegistryJob, RegistryRunSeries } from './client.js';
 import type { ProjectJob } from './config.js';
 import type { StateDiff, StateJobSnapshot } from './state.js';
 
+const OUT_OPTION = '--out <path>';
+const CRON_OPTION = '--cron <expr>';
+
 interface GlobalOpts {
 	config?: string;
 	json?: boolean;
 	quiet?: boolean;
 }
 
+function withDefault<T>(value: T | null | undefined, fallback: T): T {
+	return value ?? fallback;
+}
+
 function mergedOpts(cmd: Command): GlobalOpts {
-	const g = cmd.optsWithGlobals() as GlobalOpts;
-	const local = cmd.opts() as GlobalOpts;
+	const g = cmd.optsWithGlobals<GlobalOpts>();
+	const local = cmd.opts<GlobalOpts>();
 	return {
 		config: local.config ?? g.config,
 		json: local.json ?? g.json,
@@ -153,7 +160,7 @@ async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSumma
 	saveState(
 		snapshotState(localJobs, {
 			machineId: res.machineId || hb.machineId,
-			jobIds: res.jobIds ?? {},
+			jobIds: withDefault(res.jobIds, {}),
 			serverUrl: config.serverUrl
 		}),
 		statePath
@@ -198,7 +205,9 @@ async function performUninstall(
 		} = await import('./install.js');
 		const segment = sanitizeTaskSegment(rawId);
 		if (!segment) {
-			throw new ConfigError(`Refusing to uninstall: id "${rawId}" has no usable task name segment.`);
+			throw new ConfigError(
+				`Refusing to uninstall: id "${rawId}" has no usable task name segment.`
+			);
 		}
 		// Sanitization strips path separators, so the result can never escape
 		// the \Quartu\ namespace; assert anyway before touching schtasks.
@@ -206,7 +215,8 @@ async function performUninstall(
 		if (!isQuartuTaskName(taskName)) {
 			throw new ConfigError(`Refusing to uninstall "${taskName}": not a \\Quartu\\ task.`);
 		}
-		if (segment !== rawId) warn(opts, `Warning: task name segment "${rawId}" sanitized to "${segment}".`);
+		if (segment !== rawId)
+			warn(opts, `Warning: task name segment "${rawId}" sanitized to "${segment}".`);
 		const args = buildDeleteArgs(taskName);
 		const command = formatSchtasksCommand(args);
 		if (dryRun) return { taskName, command, args };
@@ -245,7 +255,8 @@ async function performInstall(
 ): Promise<InstallSummary> {
 	const { ConfigError, loadProjectConfig } = await import('./config.js');
 	const { defaultStatePath, loadState } = await import('./state.js');
-	const { resolveInstallConfigPath, resolveInstallJob, resolveCliEntry } = await import('./install.js');
+	const { resolveInstallConfigPath, resolveInstallJob, resolveCliEntry } =
+		await import('./install.js');
 	const { dryRun } = input;
 	const project = loadProjectConfig(opts.config);
 	const state = loadState(defaultStatePath());
@@ -299,8 +310,19 @@ async function performInstall(
 		const { installPosixEntry } = await import('./posix.js');
 		info(opts, `Installing ${taskName}…`);
 		const { verified } = await installPosixEntry({ segment, cronExpr: cron, command: tr });
-		if (!verified) warn(opts, `Warning: wrote ${taskName} but could not verify it by re-reading the crontab.`);
-		return { id: job.id, cron, taskName, tr, schedule: cron, command, args, backend: 'crontab', verified };
+		if (!verified)
+			warn(opts, `Warning: wrote ${taskName} but could not verify it by re-reading the crontab.`);
+		return {
+			id: job.id,
+			cron,
+			taskName,
+			tr,
+			schedule: cron,
+			command,
+			args,
+			backend: 'crontab',
+			verified
+		};
 	}
 
 	if (process.platform !== 'win32') {
@@ -323,7 +345,9 @@ async function performInstall(
 	const segmentSource = input.name ?? job.id;
 	const segment = sanitizeTaskSegment(segmentSource);
 	if (!segment) {
-		throw new ConfigError(`Refusing to install: id "${segmentSource}" has no usable task name segment.`);
+		throw new ConfigError(
+			`Refusing to install: id "${segmentSource}" has no usable task name segment.`
+		);
 	}
 	if (segment !== segmentSource) {
 		warn(opts, `Warning: task name segment "${segmentSource}" sanitized to "${segment}".`);
@@ -338,12 +362,33 @@ async function performInstall(
 	});
 	const args = buildCreateArgs({ taskName, tr, schedule });
 	const command = formatSchtasksCommand(args);
-	if (dryRun) return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, backend: 'schtasks' };
+	if (dryRun)
+		return {
+			id: job.id,
+			cron: cronExpr,
+			taskName,
+			tr,
+			schedule,
+			command,
+			args,
+			backend: 'schtasks'
+		};
 	info(opts, `Installing ${taskName}…`);
 	await createScheduledTask(args);
 	const verified = await verifyScheduledTask(taskName);
-	if (!verified) warn(opts, `Warning: created ${taskName} but could not verify it with schtasks /query.`);
-	return { id: job.id, cron: cronExpr, taskName, tr, schedule, command, args, backend: 'schtasks', verified };
+	if (!verified)
+		warn(opts, `Warning: created ${taskName} but could not verify it with schtasks /query.`);
+	return {
+		id: job.id,
+		cron: cronExpr,
+		taskName,
+		tr,
+		schedule,
+		command,
+		args,
+		backend: 'schtasks',
+		verified
+	};
 }
 
 /* ---------- server-registry helpers (web parity) ---------- */
@@ -395,16 +440,17 @@ function seriesTrendLines(
 	if (!series || series.buckets.length === 0) return [];
 	const label = series.bucket === 'hour' ? 'hourly' : 'daily';
 	const duration = spark(series.buckets.map((b) => b.avgDurationMs));
-	const success = spark(series.buckets.map((b) => b.successRate), { min: 0, max: 1 });
-	return [
-		`${label} duration trend: ${duration}`,
-		`${label} success trend:  ${success}`
-	];
+	const success = spark(
+		series.buckets.map((b) => b.successRate),
+		{ min: 0, max: 1 }
+	);
+	return [`${label} duration trend: ${duration}`, `${label} success trend:  ${success}`];
 }
 
 function formatRegistryJob(j: RegistryJob): string {
 	const schedule = j.cronExpr ?? j.nativeSchedule ?? '—';
-	const cmd = j.url ?? (j.commandFingerprint ? `sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld');
+	const cmd =
+		j.url ?? (j.commandFingerprint ? `sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld');
 	return (
 		`${pad(j.name, 28)} ${pad(jobStatus(j), 9)} ${pad(schedule, 22)} ${pad(j.timezone, 14)} ` +
 		`${pad(j.machineName ?? j.source, 18)} next: ${j.enabled ? fmtDate(j.nextRunAt) : '—'} last: ${fmtDate(j.lastRunAt)} ${cmd.slice(0, 60)}`
@@ -431,9 +477,12 @@ export function createProgram(): Command {
 		.option('--server <url>', 'Quartu server base URL')
 		.option('--token <token>', 'machine token')
 		.option('--name <machineName>', 'machine name')
-		.option('--from <source>', 'import source after init (task-scheduler on Windows; crontab on Linux/macOS)')
+		.option(
+			'--from <source>',
+			'import source after init (task-scheduler on Windows; crontab on Linux/macOS)'
+		)
 		.option('--force', 'overwrite existing config')
-		.option('--out <path>', 'write machine config to this path instead of the default');
+		.option(OUT_OPTION, 'write machine config to this path instead of the default');
 	addCommon(initCmd);
 	initCmd.action(async (options: Record<string, string | boolean | undefined>, cmd: Command) => {
 		const opts = mergedOpts(cmd);
@@ -580,7 +629,7 @@ export function createProgram(): Command {
 	addCommon(syncCmd);
 	syncCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		const dryRun = cmd.opts<{ dryRun?: boolean }>().dryRun === true;
 		try {
 			const r = await performSync(opts, dryRun);
 			if (dryRun) {
@@ -622,13 +671,15 @@ export function createProgram(): Command {
 
 	// ---------- import-cloudflare ----------
 	const importCloudCmd = new Command('import-cloudflare')
-		.description('Import Cloudflare Cron Trigger jobs from wrangler configs (wrangler.toml/.json/.jsonc)')
+		.description(
+			'Import Cloudflare Cron Trigger jobs from wrangler configs (wrangler.toml/.json/.jsonc)'
+		)
 		.argument('[paths...]', 'files or directories to scan (default: cwd)')
 		.option('--dry-run', 'list found jobs without calling the server');
 	addCommon(importCloudCmd);
 	importCloudCmd.action(async (paths: string[], _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		const dryRun = cmd.opts<{ dryRun?: boolean }>().dryRun === true;
 		try {
 			const { ConfigError, loadMachineConfig } = await import('./config.js');
 			const { QuartuClient } = await import('./client.js');
@@ -637,7 +688,9 @@ export function createProgram(): Command {
 			const roots = paths.length > 0 ? paths : [process.cwd()];
 			info(opts, `Scanning for wrangler configs in ${roots.join(', ')}…`);
 			const { collectCloudflareJobs } = await import('./cloudflare.js');
-			const { files, jobs } = collectCloudflareJobs(roots, (m) => warn(opts, `Warning: ${m}`));
+			const { files, jobs } = collectCloudflareJobs(roots, (m) => {
+				warn(opts, `Warning: ${m}`);
+			});
 
 			if (dryRun) {
 				if (opts.json) {
@@ -658,9 +711,18 @@ export function createProgram(): Command {
 			info(opts, `Syncing ${jobs.length} Cloudflare cron job(s)…`);
 			const res = await client.syncCloud({ jobs });
 			if (opts.json) {
-				printJson({ ok: true, dryRun: false, files, accepted: res.accepted, jobIds: res.jobIds, jobs });
+				printJson({
+					ok: true,
+					dryRun: false,
+					files,
+					accepted: res.accepted,
+					jobIds: res.jobIds,
+					jobs
+				});
 			} else if (!opts.quiet) {
-				process.stdout.write(`Synced ${res.accepted} Cloudflare cron job(s) (${files.length} config(s) scanned).\n`);
+				process.stdout.write(
+					`Synced ${res.accepted} Cloudflare cron job(s) (${files.length} config(s) scanned).\n`
+				);
 			}
 		} catch (e) {
 			fail(opts, e);
@@ -674,13 +736,24 @@ export function createProgram(): Command {
 			'List jobs: server registry by default (web /local + /cloud views); --offline = local project + snapshot'
 		)
 		.option('--local', 'local jobs only (server target=local; offline: local view)')
-		.option('--cloud', 'cloud jobs incl. HTTP jobs (server targets cloud,http — the web /cloud view)')
+		.option(
+			'--cloud',
+			'cloud jobs incl. HTTP jobs (server targets cloud,http — the web /cloud view)'
+		)
 		.option('--http', 'HTTP (web cron) jobs only')
-		.option('--offline', 'no server call: project .quartu.json jobs + last sync snapshot (works offline)');
+		.option(
+			'--offline',
+			'no server call: project .quartu.json jobs + last sync snapshot (works offline)'
+		);
 	addCommon(listCmd);
 	listCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { local?: boolean; cloud?: boolean; http?: boolean; offline?: boolean };
+		const local = cmd.opts<{
+			local?: boolean;
+			cloud?: boolean;
+			http?: boolean;
+			offline?: boolean;
+		}>();
 		try {
 			// Light imports first (no Zod, no client): the no-config/no-project
 			// path (`list --json` on a fresh machine — the bench case) must not
@@ -703,9 +776,7 @@ export function createProgram(): Command {
 				// exist, and the state chunk when there is no snapshot.
 				const { findProjectConfigFile: findProject } = await import('./paths.js');
 				const { defaultStatePath, loadState } = await import('./state.js');
-				const hasProject = opts.config
-					? existsSync(opts.config)
-					: findProject() !== null;
+				const hasProject = opts.config ? existsSync(opts.config) : findProject() !== null;
 				const project = hasProject
 					? (await import('./config.js')).loadProjectConfig(opts.config)
 					: null;
@@ -766,7 +837,10 @@ export function createProgram(): Command {
 				? (await import('./config.js')).tryLoadMachineConfig(opts.config)
 				: null;
 			if (!config) {
-				warn(opts, 'Warning: no machine config — showing local jobs only. Run `quartu init` to see the registry.');
+				warn(
+					opts,
+					'Warning: no machine config — showing local jobs only. Run `quartu init` to see the registry.'
+				);
 				await printLocal();
 				return;
 			}
@@ -778,7 +852,9 @@ export function createProgram(): Command {
 					printJson({ source: 'server', count: jobs.length, jobs });
 				} else if (!opts.quiet) {
 					if (jobs.length === 0) {
-						process.stdout.write('No jobs in the registry match. Run `quartu sync` or `quartu add-http`.\n');
+						process.stdout.write(
+							'No jobs in the registry match. Run `quartu sync` or `quartu add-http`.\n'
+						);
 					} else {
 						for (const j of jobs) process.stdout.write(`${formatRegistryJob(j)}\n`);
 					}
@@ -799,14 +875,17 @@ export function createProgram(): Command {
 		.description('Execute a job locally, capture output, and report the run to the server')
 		.argument('<id>', 'nativeId, project job id, or name')
 		.option('--timeout <ms>', 'timeout in milliseconds (default 600000)', (v: string) => v)
-		.option('--trigger <trigger>', 'run trigger reported to the server: manual or scheduled (default manual; install passes scheduled)');
+		.option(
+			'--trigger <trigger>',
+			'run trigger reported to the server: manual or scheduled (default manual; install passes scheduled)'
+		);
 	addCommon(runCmd);
 	runCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		const { ConfigError, loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
 		const { defaultStatePath, loadState } = await import('./state.js');
 		const { QuartuClient } = await import('./client.js');
-		const local = cmd.opts() as { timeout?: string; trigger?: string };
+		const local = cmd.opts<{ timeout?: string; trigger?: string }>();
 		let timeoutMs = 600_000;
 		if (local.timeout !== undefined) {
 			timeoutMs = Number(local.timeout);
@@ -817,7 +896,12 @@ export function createProgram(): Command {
 		let trigger: 'manual' | 'scheduled' = 'manual';
 		if (local.trigger !== undefined) {
 			if (local.trigger !== 'manual' && local.trigger !== 'scheduled') {
-				fail(opts, new ConfigError(`Invalid --trigger value: ${local.trigger} (expected manual or scheduled)`));
+				fail(
+					opts,
+					new ConfigError(
+						`Invalid --trigger value: ${local.trigger} (expected manual or scheduled)`
+					)
+				);
 			}
 			trigger = local.trigger;
 		}
@@ -898,13 +982,16 @@ export function createProgram(): Command {
 	const installCmd = new Command('install')
 		.description('Create/replace a native Quartu scheduler entry that runs `quartu run <id>`')
 		.argument('<id>', 'project job id, snapshot nativeId, or name')
-		.option('--cron <expr>', 'schedule override (5-field cron; Windows subset or numeric crontab dialect)')
+		.option(
+			CRON_OPTION,
+			'schedule override (5-field cron; Windows subset or numeric crontab dialect)'
+		)
 		.option('--name <label>', 'native entry segment (default: job id)')
 		.option('--dry-run', 'print the native install command/line without executing it');
 	addCommon(installCmd);
 	installCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { cron?: string; name?: string; dryRun?: boolean };
+		const local = cmd.opts<{ cron?: string; name?: string; dryRun?: boolean }>();
 		const dryRun = local.dryRun === true;
 		try {
 			const r = await performInstall(opts, { id, cron: local.cron, name: local.name, dryRun });
@@ -927,13 +1014,15 @@ export function createProgram(): Command {
 
 	// ---------- uninstall ----------
 	const uninstallCmd = new Command('uninstall')
-		.description('Delete only the Quartu-managed native scheduler entry created by `quartu install`')
+		.description(
+			'Delete only the Quartu-managed native scheduler entry created by `quartu install`'
+		)
 		.argument('<id>', 'job id (or installed entry segment) to remove')
 		.option('--dry-run', 'print what would be removed without executing it');
 	addCommon(uninstallCmd);
 	uninstallCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		const dryRun = cmd.opts<{ dryRun?: boolean }>().dryRun === true;
 		try {
 			const { taskName, command, args } = await performUninstall(opts, id, dryRun);
 			if (dryRun) {
@@ -958,7 +1047,7 @@ export function createProgram(): Command {
 	addCommon(pruneCmd);
 	pruneCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		const dryRun = cmd.opts<{ dryRun?: boolean }>().dryRun === true;
 		try {
 			const { defaultStatePath, loadState, saveState } = await import('./state.js');
 			const statePath = defaultStatePath();
@@ -977,8 +1066,8 @@ export function createProgram(): Command {
 
 			if (!dryRun && stale.length > 0) {
 				for (const id of stale) {
-					delete state.jobs[id];
-					delete state.jobIds[id];
+					Reflect.deleteProperty(state.jobs, id);
+					Reflect.deleteProperty(state.jobIds, id);
 				}
 				saveState(state, statePath);
 			}
@@ -1000,12 +1089,14 @@ export function createProgram(): Command {
 
 	// ---------- status (web overview) ----------
 	const statusCmd = new Command('status')
-		.description('Registry overview like the web overview page: counts, failing jobs, upcoming, machines')
+		.description(
+			'Registry overview like the web overview page: counts, failing jobs, upcoming, machines'
+		)
 		.option('--offline', 'summarise local project + snapshot only (no server call)');
 	addCommon(statusCmd);
 	statusCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const offline = (cmd.opts() as { offline?: boolean }).offline === true;
+		const offline = cmd.opts<{ offline?: boolean }>().offline === true;
 		try {
 			// Stage imports like `list`: no Zod/client chunks until a config
 			// or project file actually exists on disk (state is light).
@@ -1020,9 +1111,7 @@ export function createProgram(): Command {
 					: (await import('./config.js')).tryLoadMachineConfig(opts.config);
 			if (!config) {
 				if (!offline) warn(opts, 'Warning: no machine config — local summary only.');
-				const hasProject = opts.config
-					? existsSync(opts.config)
-					: findProjectConfigFile() !== null;
+				const hasProject = opts.config ? existsSync(opts.config) : findProjectConfigFile() !== null;
 				const project = hasProject
 					? (await import('./config.js')).loadProjectConfig(opts.config)
 					: null;
@@ -1035,7 +1124,9 @@ export function createProgram(): Command {
 				else if (!opts.quiet) {
 					process.stdout.write(`Local jobs: ${jobs.length}\n`);
 					for (const j of jobs) process.stdout.write(`  ${pad(j.name, 32)} ${j.cron ?? '-'}\n`);
-					process.stdout.write('Run `quartu init` + `quartu sync` for the full registry overview.\n');
+					process.stdout.write(
+						'Run `quartu init` + `quartu sync` for the full registry overview.\n'
+					);
 				}
 				return;
 			}
@@ -1054,7 +1145,12 @@ export function createProgram(): Command {
 				.sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)))
 				.slice(0, 8);
 			const onlineMachines = machines.filter((m) => m.online).length;
-			const counts = { local: localJobs.length, cloud: cloudJobs.length, failed: failed.length, onlineMachines };
+			const counts = {
+				local: localJobs.length,
+				cloud: cloudJobs.length,
+				failed: failed.length,
+				onlineMachines
+			};
 			if (opts.json) {
 				printJson({ source: 'server', counts, failed, upcoming, machines, stats });
 			} else if (!opts.quiet) {
@@ -1065,7 +1161,9 @@ export function createProgram(): Command {
 					const o = stats.overview;
 					const rate = fmtRate(o.successRate);
 					const avg = o.avgDurationMs === null ? '—' : `${fmtSeconds(o.avgDurationMs)} avg`;
-					process.stdout.write(`Runs (last ${o.windowDays} days): ${o.runCount} · ${rate} success · ${avg}\n`);
+					process.stdout.write(
+						`Runs (last ${o.windowDays} days): ${o.runCount} · ${rate} success · ${avg}\n`
+					);
 					for (const line of seriesTrendLines(stats.series, sparkline)) {
 						process.stdout.write(`${line}\n`);
 					}
@@ -1092,7 +1190,9 @@ export function createProgram(): Command {
 	program.addCommand(statusCmd);
 
 	// ---------- machines ----------
-	const machinesCmd = new Command('machines').description('List registered machines (web overview/settings view)');
+	const machinesCmd = new Command('machines').description(
+		'List registered machines (web overview/settings view)'
+	);
 	addCommon(machinesCmd);
 	machinesCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
@@ -1102,7 +1202,8 @@ export function createProgram(): Command {
 			if (opts.json) {
 				printJson({ count: machines.length, machines });
 			} else if (!opts.quiet) {
-				if (machines.length === 0) process.stdout.write('No machines registered. Run `quartu sync` on a machine.\n');
+				if (machines.length === 0)
+					process.stdout.write('No machines registered. Run `quartu sync` on a machine.\n');
 				for (const m of machines) {
 					process.stdout.write(
 						`${pad(m.name, 24)} ${pad(m.os || '-', 16)} cli ${pad(m.cliVersion || '-', 10)} ${m.online ? 'online' : 'offline'} last seen: ${fmtDate(m.lastSeenAt)}\n`
@@ -1123,8 +1224,7 @@ export function createProgram(): Command {
 	showCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		try {
-			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } =
-				await import('./config.js');
+			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
 			const { defaultStatePath, loadState } = await import('./state.js');
 			const { QuartuClient, REDACTED_HTTP_VALUE, sparkline } = await import('./client.js');
 			const config = tryLoadMachineConfig(opts.config);
@@ -1137,20 +1237,25 @@ export function createProgram(): Command {
 				if (opts.json) {
 					printJson(detail);
 				} else if (!opts.quiet) {
-					process.stdout.write(`${j.name} [${j.target}/${j.source}] ${j.enabled ? 'enabled' : 'disabled'}\n`);
-					process.stdout.write(`  Schedule: ${j.cronExpr ?? j.nativeSchedule ?? '—'} (${j.timezone})\n`);
+					process.stdout.write(
+						`${j.name} [${j.target}/${j.source}] ${j.enabled ? 'enabled' : 'disabled'}\n`
+					);
+					process.stdout.write(
+						`  Schedule: ${j.cronExpr ?? j.nativeSchedule ?? '—'} (${j.timezone})\n`
+					);
 					process.stdout.write(
 						`  ${j.target === 'http' ? 'URL' : 'Command'}: ${j.url ?? (j.commandFingerprint ? `withheld on ${j.machineName ?? 'your machine'} · sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld — local only')}\n`
 					);
 					if (j.nativeId) process.stdout.write(`  Native ID: ${j.nativeId}\n`);
 					if (j.target === 'http') {
-						process.stdout.write(`  Method: ${j.method ?? 'GET'}\n`);
-						if (j.expectedStatus !== null && j.expectedStatus !== undefined)
-							process.stdout.write(`  Expected status: ${j.expectedStatus}\n`);
+						const displayMethod = withDefault(j.method, 'GET');
+						process.stdout.write(`  Method: ${displayMethod}\n`);
+						const status = withDefault<number | null>(j.expectedStatus, null);
+						if (status !== null) process.stdout.write(`  Expected status: ${status}\n`);
 						// Defensive redaction: server already masks the body; never print its content.
 						if (j.bodySet || j.body) process.stdout.write(`  Body: set\n`);
 						process.stdout.write(`  Timeout: ${j.timeoutMs / 1000}s\n`);
-						const headerNames = Object.keys(j.headers ?? {});
+						const headerNames = Object.keys(withDefault(j.headers, {}));
 						// Defensive redaction: server already masks values; never print them.
 						if (headerNames.length > 0)
 							process.stdout.write(
@@ -1160,18 +1265,24 @@ export function createProgram(): Command {
 							process.stdout.write(`  Expect body prefix: ${j.expectBodyPrefix}\n`);
 					}
 					process.stdout.write(`  Machine: ${j.machineName ?? '— (cloud)'}\n`);
-					process.stdout.write(`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`);
+					process.stdout.write(
+						`  Last status: ${j.lastStatus ?? 'unknown'} · Last run: ${fmtDate(j.lastRunAt)}\n`
+					);
 					if (detail.stats) {
 						const s = detail.stats;
 						const rate = fmtRate(s.successRate);
 						const avg = fmtSeconds(s.avgDurationMs);
 						const max = fmtSeconds(s.maxDurationMs);
-						process.stdout.write(`  Runs (last ${s.windowDays} days): ${s.runCount} · ${rate} success · avg ${avg} · max ${max}\n`);
+						process.stdout.write(
+							`  Runs (last ${s.windowDays} days): ${s.runCount} · ${rate} success · avg ${avg} · max ${max}\n`
+						);
 					}
 					for (const line of seriesTrendLines(detail.series, sparkline)) {
 						process.stdout.write(`  ${line}\n`);
 					}
-					process.stdout.write(`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`);
+					process.stdout.write(
+						`  Next run: ${j.enabled ? fmtDate(j.nextRunAt) : '— (disabled)'}\n`
+					);
 					if (detail.previews.length > 0) {
 						process.stdout.write('  Upcoming:\n');
 						for (const p of detail.previews) process.stdout.write(`    ${fmtDate(p)}\n`);
@@ -1190,11 +1301,19 @@ export function createProgram(): Command {
 			const project = loadProjectConfig(opts.config);
 			const state = loadState(defaultStatePath());
 			const pj = (project?.config.jobs ?? []).find((j) => j.id === id || j.name === id);
-			const sj = state ? Object.values(state.jobs).find((j) => j.nativeId === id || j.name === id) : undefined;
+			const sj = state
+				? Object.values(state.jobs).find((j) => j.nativeId === id || j.name === id)
+				: undefined;
 			const job = pj ?? sj;
-			if (!job) throw new ConfigError(`Job not found locally: ${id} (run \`quartu init\` to query the registry)`);
+			if (!job)
+				throw new ConfigError(
+					`Job not found locally: ${id} (run \`quartu init\` to query the registry)`
+				);
 			if (opts.json) {
-				printJson({ source: 'local', job: pj ? { id: pj.id, name: pj.name, cron: pj.cron, command: pj.cmd } : sj });
+				printJson({
+					source: 'local',
+					job: pj ? { id: pj.id, name: pj.name, cron: pj.cron, command: pj.cmd } : sj
+				});
 			} else if (!opts.quiet) {
 				process.stdout.write(`${job.name}\n`);
 				process.stdout.write(`  Schedule: ${pj ? pj.cron : (sj?.cronExpr ?? '—')}\n`);
@@ -1214,13 +1333,14 @@ export function createProgram(): Command {
 	addCommon(runsCmd);
 	runsCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { job?: string; limit?: string };
+		const local = cmd.opts<{ job?: string; limit?: string }>();
 		try {
 			const { ConfigError } = await import('./config.js');
 			let limit = 50;
 			if (local.limit !== undefined) {
 				limit = Number(local.limit);
-				if (!Number.isInteger(limit) || limit < 1) throw new ConfigError(`Invalid --limit value: ${local.limit}`);
+				if (!Number.isInteger(limit) || limit < 1)
+					throw new ConfigError(`Invalid --limit value: ${local.limit}`);
 			}
 			const client = await registryClient(opts);
 			let jobId: string | undefined;
@@ -1250,19 +1370,29 @@ export function createProgram(): Command {
 	const addCmd = new Command('add')
 		.description('Add a local job to .quartu.json (create it if needed), optionally install + sync')
 		.argument('<id>', 'project job id')
-		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported (e.g. "0 3 * * MON-FRI")')
+		.requiredOption(
+			CRON_OPTION,
+			'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported (e.g. "0 3 * * MON-FRI")'
+		)
 		.requiredOption('--cmd <command>', 'command to run locally')
 		.option('--name <label>', 'display name (default: id)')
 		.option('--cwd <path>', 'working directory for the job')
-		.option('--env <key=value...>', 'environment entry, repeatable', (v: string, prev: string[] = []) => [...prev, v])
+		.option(
+			'--env <key=value...>',
+			'environment entry, repeatable',
+			(v: string, prev?: string[]) => [...(prev ?? []), v]
+		)
 		.option('--install', 'also create the native Quartu scheduler entry for this job')
 		.option('--sync', 'also sync to the registry after adding/installing')
 		.option('--force', 'overwrite an existing job with this id')
-		.option('--out <path>', 'project config path (default: .quartu.json walked up from cwd, else ./ .quartu.json)');
+		.option(
+			OUT_OPTION,
+			'project config path (default: .quartu.json walked up from cwd, else ./ .quartu.json)'
+		);
 	addCommon(addCmd);
 	addCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as {
+		const local = cmd.opts<{
 			cron: string;
 			cmd: string;
 			name?: string;
@@ -1272,7 +1402,7 @@ export function createProgram(): Command {
 			sync?: boolean;
 			force?: boolean;
 			out?: string;
-		};
+		}>();
 		try {
 			const { ConfigError, defaultProjectConfigPath, upsertProjectJob } =
 				await import('./config.js');
@@ -1313,10 +1443,13 @@ export function createProgram(): Command {
 			if (opts.json) {
 				printJson({ ok: true, job, projectPath: path, replaced, installed, sync: syncSummary });
 			} else if (!opts.quiet) {
-				process.stdout.write(`${replaced ? 'Updated' : 'Added'} ${id} (${local.cron}) in ${path}\n`);
+				process.stdout.write(
+					`${replaced ? 'Updated' : 'Added'} ${id} (${local.cron}) in ${path}\n`
+				);
 				if (installed) process.stdout.write(`Installed ${installed.taskName}.\n`);
 				if (syncSummary) process.stdout.write(`Synced ${syncSummary.accepted} job(s).\n`);
-				if (!local.install && !local.sync) process.stdout.write('Run `quartu install <id>` and/or `quartu sync` to activate it.\n');
+				if (!local.install && !local.sync)
+					process.stdout.write('Run `quartu install <id>` and/or `quartu sync` to activate it.\n');
 			}
 		} catch (e) {
 			fail(opts, e);
@@ -1326,25 +1459,46 @@ export function createProgram(): Command {
 
 	// ---------- add-http (web cron job) ----------
 	const addHttpCmd = new Command('add-http')
-		.description('Create/upsert an HTTP (web) cron job in the registry by name — CLI twin of the web /cloud form; fired by the quartu-cron Worker')
+		.description(
+			'Create/upsert an HTTP (web) cron job in the registry by name — CLI twin of the web /cloud form; fired by the quartu-cron Worker'
+		)
 		.alias('create-http')
 		.argument('<name>', 'job name (same-name jobs are updated in place, never duplicated)')
 		.requiredOption('--url <url>', 'http(s) URL to fetch on schedule')
-		.requiredOption('--cron <expr>', 'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported')
+		.requiredOption(
+			CRON_OPTION,
+			'cron expression: 5 fields (minute hour dom month dow), JAN–DEC/SUN–SAT names, @daily/@weekly aliases, ?/L/W/# supported'
+		)
 		.option('--timezone <tz>', 'IANA timezone (default UTC)')
-		.option('--header <name:value>', 'request header, repeatable; ${QUARTU_*} in values is env-expanded locally (https URLs only)', (v: string, prev: string[] = []) => [...prev, v])
+		.option(
+			'--header <name:value>',
+			'request header, repeatable; ${QUARTU_*} in values is env-expanded locally (https URLs only)',
+			(v: string, prev?: string[]) => [...(prev ?? []), v]
+		)
 		.option('--timeout <seconds>', 'per-run fetch timeout in seconds, 1–300 (default 60)')
 		.option('--method <method>', 'HTTP method: GET, POST, PUT, PATCH, DELETE or HEAD (default GET)')
-		.option('--body <text>', 'request body sent as-is (POST/PUT/PATCH/DELETE, https only, max 16 KiB); ${QUARTU_*} is env-expanded locally. Set Content-Type with --header')
+		.option(
+			'--body <text>',
+			'request body sent as-is (POST/PUT/PATCH/DELETE, https only, max 16 KiB); ${QUARTU_*} is env-expanded locally. Set Content-Type with --header'
+		)
 		.option('--data <text>', 'alias for --body')
-		.option('--expect-status <code>', 'exact response status that counts as success, 100–599 (default: any 2xx/3xx)')
-		.option('--expect-body-prefix <text>', 'run fails unless the trimmed response body starts with this text')
-		.option('--if-not-exists', 'if a job with this name exists, return it unchanged instead of updating')
+		.option(
+			'--expect-status <code>',
+			'exact response status that counts as success, 100–599 (default: any 2xx/3xx)'
+		)
+		.option(
+			'--expect-body-prefix <text>',
+			'run fails unless the trimmed response body starts with this text'
+		)
+		.option(
+			'--if-not-exists',
+			'if a job with this name exists, return it unchanged instead of updating'
+		)
 		.option('--disabled', 'create disabled (web form creates enabled)');
 	addCommon(addHttpCmd);
 	addHttpCmd.action(async (name: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as {
+		const local = cmd.opts<{
 			url: string;
 			cron: string;
 			timezone?: string;
@@ -1357,7 +1511,7 @@ export function createProgram(): Command {
 			expectBodyPrefix?: string;
 			ifNotExists?: boolean;
 			disabled?: boolean;
-		};
+		}>();
 		try {
 			const { ConfigError } = await import('./config.js');
 			const { cronValidationError, isValidTimeZone } = await import('./cron.js');
@@ -1382,15 +1536,21 @@ export function createProgram(): Command {
 			}
 			const headers = parseHeaderFlags(local.header ?? []);
 			if (Object.keys(headers).length > 0 && url.protocol !== 'https:') {
-				throw new ConfigError('Jobs with headers require an https:// URL (header values may be secrets).');
+				throw new ConfigError(
+					'Jobs with headers require an https:// URL (header values may be secrets).'
+				);
 			}
 			const method = parseHttpMethodFlag(local.method) ?? 'GET';
 			const body = parseHttpBodyFlag(local.body ?? local.data);
 			if (body !== undefined && body !== '' && (method === 'GET' || method === 'HEAD')) {
-				throw new ConfigError('GET and HEAD requests cannot have a body — use --method POST, PUT, PATCH or DELETE.');
+				throw new ConfigError(
+					'GET and HEAD requests cannot have a body — use --method POST, PUT, PATCH or DELETE.'
+				);
 			}
 			if (body !== undefined && body !== '' && url.protocol !== 'https:') {
-				throw new ConfigError('Jobs with a request body require an https:// URL (bodies may be secrets).');
+				throw new ConfigError(
+					'Jobs with a request body require an https:// URL (bodies may be secrets).'
+				);
 			}
 			const expectedStatus = parseExpectStatusFlag(local.expectStatus);
 			let timeoutSeconds: number | undefined;
@@ -1419,7 +1579,9 @@ export function createProgram(): Command {
 				method,
 				...(body !== undefined ? { body } : {}),
 				...(expectedStatus !== undefined ? { expectedStatus } : {}),
-				...(local.expectBodyPrefix !== undefined ? { expectBodyPrefix: local.expectBodyPrefix } : {}),
+				...(local.expectBodyPrefix !== undefined
+					? { expectBodyPrefix: local.expectBodyPrefix }
+					: {}),
 				ifNotExists: local.ifNotExists === true,
 				enabled: local.disabled !== true
 			});
@@ -1430,12 +1592,11 @@ export function createProgram(): Command {
 					Object.keys(headers).length > 0 ? ` headers:[${Object.keys(headers).join(',')}]` : '';
 				// Server reads redact the body; only ever report that one is set.
 				const bodyNote = job.bodySet || job.body ? ' body:set' : '';
-				const expectStatusNote =
-					job.expectedStatus !== null && job.expectedStatus !== undefined
-						? ` expect-status:${job.expectedStatus}`
-						: '';
+				const expectedStatus = withDefault<number | null>(job.expectedStatus, null);
+				const expectStatusNote = expectedStatus !== null ? ` expect-status:${expectedStatus}` : '';
+				const responseMethod = withDefault(job.method, method);
 				process.stdout.write(
-					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${job.method ?? method} ${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote}${bodyNote}${expectStatusNote} id ${job.id}\n`
+					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${responseMethod} ${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote}${bodyNote}${expectStatusNote} id ${job.id}\n`
 				);
 			}
 		} catch (e) {
@@ -1497,13 +1658,19 @@ export function createProgram(): Command {
 		)
 		.alias('rm')
 		.argument('<id>', 'server id, nativeId, project id, or name')
-		.option('--uninstall', 'with a local project job: also delete its Quartu-managed native scheduler entry')
-		.option('--force', 'delete even an imported local/cloud registry row (it reappears on next sync/import)')
+		.option(
+			'--uninstall',
+			'with a local project job: also delete its Quartu-managed native scheduler entry'
+		)
+		.option(
+			'--force',
+			'delete even an imported local/cloud registry row (it reappears on next sync/import)'
+		)
 		.option('--dry-run', 'print what would be deleted without changing anything');
 	addCommon(deleteCmd);
 	deleteCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { uninstall?: boolean; force?: boolean; dryRun?: boolean };
+		const local = cmd.opts<{ uninstall?: boolean; force?: boolean; dryRun?: boolean }>();
 		const dryRun = local.dryRun === true;
 		try {
 			const { ConfigError, loadProjectConfig, removeProjectJob, tryLoadMachineConfig } =
@@ -1512,14 +1679,26 @@ export function createProgram(): Command {
 			const project = loadProjectConfig(opts.config);
 			const projectJob = (project?.config.jobs ?? []).find((j) => j.id === id || j.name === id);
 			const config = tryLoadMachineConfig(opts.config);
-			const client = config ? new QuartuClient({ serverUrl: config.serverUrl, token: config.token }) : null;
+			const client = config
+				? new QuartuClient({ serverUrl: config.serverUrl, token: config.token })
+				: null;
 			const serverJob = client ? await resolveServerJob(client, id) : null;
 
 			// Local project job: remove the definition (next sync prunes the row).
 			if (projectJob && project && local.force !== true) {
 				if (dryRun) {
-					if (opts.json) printJson({ dryRun: true, kind: 'project', id: projectJob.id, path: project.path, uninstall: local.uninstall === true });
-					else if (!opts.quiet) process.stdout.write(`[dry-run] Would remove ${projectJob.id} from ${project.path}${local.uninstall ? ` and uninstall its Quartu scheduler entry` : ''}.\n`);
+					if (opts.json)
+						printJson({
+							dryRun: true,
+							kind: 'project',
+							id: projectJob.id,
+							path: project.path,
+							uninstall: local.uninstall === true
+						});
+					else if (!opts.quiet)
+						process.stdout.write(
+							`[dry-run] Would remove ${projectJob.id} from ${project.path}${local.uninstall ? ` and uninstall its Quartu scheduler entry` : ''}.\n`
+						);
 					return;
 				}
 				removeProjectJob(project.path, projectJob.id);
@@ -1529,9 +1708,18 @@ export function createProgram(): Command {
 					await performUninstall(opts, projectJob.id, false);
 					uninstalled = true;
 				}
-				if (opts.json) printJson({ ok: true, kind: 'project', id: projectJob.id, path: project.path, uninstalled });
+				if (opts.json)
+					printJson({
+						ok: true,
+						kind: 'project',
+						id: projectJob.id,
+						path: project.path,
+						uninstalled
+					});
 				else if (!opts.quiet) {
-					process.stdout.write(`Removed ${projectJob.id} from ${project.path}${uninstalled ? ' and uninstalled its scheduled task' : ''}.\n`);
+					process.stdout.write(
+						`Removed ${projectJob.id} from ${project.path}${uninstalled ? ' and uninstalled its scheduled task' : ''}.\n`
+					);
 					if (serverJob) process.stdout.write('Run `quartu sync` to prune its registry row.\n');
 				}
 				return;
@@ -1542,7 +1730,13 @@ export function createProgram(): Command {
 				if (projectJob && project && local.force === true) {
 					if (!dryRun) removeProjectJob(project.path, projectJob.id);
 					if (opts.json)
-						printJson({ ok: !dryRun, dryRun, kind: 'project', id: projectJob.id, path: project.path });
+						printJson({
+							ok: !dryRun,
+							dryRun,
+							kind: 'project',
+							id: projectJob.id,
+							path: project.path
+						});
 					else if (!opts.quiet)
 						process.stdout.write(
 							`${dryRun ? '[dry-run] Would remove' : 'Removed'} ${projectJob.id} from ${project.path}.\n`
@@ -1559,12 +1753,16 @@ export function createProgram(): Command {
 			}
 			if (dryRun) {
 				if (opts.json) printJson({ dryRun: true, kind: 'server', job: serverJob });
-				else if (!opts.quiet) process.stdout.write(`[dry-run] Would delete registry job ${serverJob.name} (${serverJob.id}).\n`);
+				else if (!opts.quiet)
+					process.stdout.write(
+						`[dry-run] Would delete registry job ${serverJob.name} (${serverJob.id}).\n`
+					);
 				return;
 			}
 			if (!client) throw new ConfigError('No machine config loaded.');
 			await client.deleteJob(serverJob.id);
-			if (opts.json) printJson({ ok: true, kind: 'server', deleted: serverJob.id, name: serverJob.name });
+			if (opts.json)
+				printJson({ ok: true, kind: 'server', deleted: serverJob.id, name: serverJob.name });
 			else if (!opts.quiet) process.stdout.write(`Deleted ${serverJob.name} (${serverJob.id}).\n`);
 		} catch (e) {
 			fail(opts, e);
@@ -1574,12 +1772,14 @@ export function createProgram(): Command {
 
 	// ---------- export / import (registry backup) ----------
 	const exportCmd = new Command('export')
-		.description('Export the registry as versioned JSON (header values, commands, tokens never included)')
-		.option('--out <path>', 'write to this file instead of stdout');
+		.description(
+			'Export the registry as versioned JSON (header values, commands, tokens never included)'
+		)
+		.option(OUT_OPTION, 'write to this file instead of stdout');
 	addCommon(exportCmd);
 	exportCmd.action(async (_options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const local = cmd.opts() as { out?: string };
+		const local = cmd.opts<{ out?: string }>();
 		try {
 			const { serializeExport, parseExportFile } = await import('./registry-transfer.js');
 			const client = await registryClient(opts);
@@ -1589,8 +1789,18 @@ export function createProgram(): Command {
 			const text = serializeExport(parseExportFile(JSON.stringify(doc)));
 			if (local.out) {
 				writeFileSync(local.out, text, 'utf8');
-				if (opts.json) printJson({ ok: true, out: local.out, version: doc.version, jobs: doc.jobs.length, machines: doc.machines.length });
-				else if (!opts.quiet) process.stdout.write(`Exported ${doc.jobs.length} job(s) and ${doc.machines.length} machine(s) to ${local.out}\n`);
+				if (opts.json)
+					printJson({
+						ok: true,
+						out: local.out,
+						version: doc.version,
+						jobs: doc.jobs.length,
+						machines: doc.machines.length
+					});
+				else if (!opts.quiet)
+					process.stdout.write(
+						`Exported ${doc.jobs.length} job(s) and ${doc.machines.length} machine(s) to ${local.out}\n`
+					);
 			} else {
 				process.stdout.write(text);
 			}
@@ -1601,13 +1811,15 @@ export function createProgram(): Command {
 	program.addCommand(exportCmd);
 
 	const importCmd = new Command('import')
-		.description('Import an export file: recreate HTTP jobs by name; local/cloud rows are reported skipped')
+		.description(
+			'Import an export file: recreate HTTP jobs by name; local/cloud rows are reported skipped'
+		)
 		.argument('<path>', 'export JSON file written by `quartu export`')
 		.option('--dry-run', 'show what would be imported/skipped without calling the server');
 	addCommon(importCmd);
 	importCmd.action(async (path: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
-		const dryRun = (cmd.opts() as { dryRun?: boolean }).dryRun === true;
+		const dryRun = cmd.opts<{ dryRun?: boolean }>().dryRun === true;
 		try {
 			const { ConfigError } = await import('./config.js');
 			const { parseExportFile, planImport, importExport } = await import('./registry-transfer.js');
@@ -1617,8 +1829,11 @@ export function createProgram(): Command {
 				const plan = planImport(data);
 				if (opts.json) printJson({ dryRun: true, ...plan });
 				else if (!opts.quiet) {
-					process.stdout.write(`[dry-run] Would import ${plan.httpJobs.length} HTTP job(s): ${plan.httpJobs.map((j) => j.name).join(', ') || '—'}\n`);
-					for (const s of plan.skipped) process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
+					process.stdout.write(
+						`[dry-run] Would import ${plan.httpJobs.length} HTTP job(s): ${plan.httpJobs.map((j) => j.name).join(', ') || '—'}\n`
+					);
+					for (const s of plan.skipped)
+						process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
 				}
 				return;
 			}
@@ -1627,12 +1842,17 @@ export function createProgram(): Command {
 			if (opts.json) {
 				printJson({ ok: true, ...result });
 			} else if (!opts.quiet) {
-				process.stdout.write(`Imported ${result.created.length} created, ${result.updated.length} updated, ${result.skipped.length} skipped.\n`);
+				process.stdout.write(
+					`Imported ${result.created.length} created, ${result.updated.length} updated, ${result.skipped.length} skipped.\n`
+				);
 				for (const name of result.created) process.stdout.write(`  created ${name}\n`);
 				for (const name of result.updated) process.stdout.write(`  updated ${name}\n`);
-				for (const s of result.skipped) process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
+				for (const s of result.skipped)
+					process.stdout.write(`  skipped ${s.target} job ${s.name}: ${s.reason}\n`);
 				if (result.headerNamesOnly.length > 0)
-					process.stdout.write(`Note: header values and request bodies are never exported — re-supply them for: ${result.headerNamesOnly.join(', ')}\n`);
+					process.stdout.write(
+						`Note: header values and request bodies are never exported — re-supply them for: ${result.headerNamesOnly.join(', ')}\n`
+					);
 			}
 		} catch (e) {
 			fail(opts, e);

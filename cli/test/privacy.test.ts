@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
+import { stringifyValue } from '../../src/lib/text.js';
 import { commandFingerprint, QuartuClient } from '../src/client.js';
 import { toSyncJob, type ScannedJob } from '../src/scan-windows.js';
 import { diffJobs, snapshotState, type StateJobSnapshot } from '../src/state.js';
+
+const DEPLOY_NATIVE_ID = '\\Quartu\\Deploy';
 
 const SECRET_CMD = 'C:\\tools\\deploy.exe --token sup3r-s3cret --env prod';
 
 function scanned(over: Partial<ScannedJob> = {}): ScannedJob {
 	return {
-		nativeId: '\\Quartu\\Deploy',
+		nativeId: DEPLOY_NATIVE_ID,
 		name: 'Deploy',
 		cronExpr: '0 3 * * *',
 		timezone: 'UTC',
@@ -46,12 +49,11 @@ describe('metadata-only sync (privacy)', () => {
 	it('sync + run-report request bodies contain no command or output', async () => {
 		const bodies: string[] = [];
 		const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
-			bodies.push(String(init?.body ?? ''));
-			return {
-				ok: true,
-				status: 200,
-				text: async () => JSON.stringify({ machineId: 'm1', accepted: 1, jobIds: {}, runId: 'r1' })
-			} as Response;
+			bodies.push(stringifyValue(init?.body ?? ''));
+			return new Response(
+				JSON.stringify({ machineId: 'm1', accepted: 1, jobIds: {}, runId: 'r1' }),
+				{ status: 200 }
+			);
 		});
 		const client = new QuartuClient({
 			serverUrl: 'https://quartu.example.com',
@@ -64,7 +66,7 @@ describe('metadata-only sync (privacy)', () => {
 			jobs: [toSyncJob(scanned())]
 		});
 		await client.postRun({
-			nativeId: '\\Quartu\\Deploy',
+			nativeId: DEPLOY_NATIVE_ID,
 			exitCode: 0,
 			startedAt: '2026-01-01T00:00:00.000Z',
 			finishedAt: '2026-01-01T00:00:01.000Z',
@@ -92,6 +94,6 @@ describe('metadata-only sync (privacy)', () => {
 		const changed: StateJobSnapshot[] = [
 			{ ...toSyncJob(scanned({ command: SECRET_CMD + ' --v2' })), command: SECRET_CMD + ' --v2' }
 		];
-		expect(diffJobs(prev, changed).changed).toEqual(['\\Quartu\\Deploy']);
+		expect(diffJobs(prev, changed).changed).toEqual([DEPLOY_NATIVE_ID]);
 	});
 });

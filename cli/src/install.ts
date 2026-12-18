@@ -48,7 +48,10 @@ function parseSmallInt(field: string): number | null {
 export function cronToSchtasks(expr: string): SchtasksSchedule | null {
 	const normalized = normalizeCronExpr(expr);
 	if (normalized === null) return null;
-	const fields = normalized.trim().split(/\s+/).filter((f) => f.length > 0);
+	const fields = normalized
+		.trim()
+		.split(/\s+/)
+		.filter((f) => f.length > 0);
 	if (fields.length !== 5) return null;
 	const [minute, hour, dom, month, dow] = fields as [string, string, string, string, string];
 	if (month !== '*') return null;
@@ -102,12 +105,15 @@ export function unsupportedCronMessage(expr: string): string {
 
 /** Strip characters illegal in a Task Scheduler task name segment. */
 export function sanitizeTaskSegment(id: string): string {
-	return id
-		.replace(/[/\\:*?"<>|]/g, '-')
-		.replace(/[\u0000-\u001f]/g, '-')
-		.replace(/-+/g, '-')
-		.replace(/^[\s.-]+/, '')
-		.replace(/[\s.-]+$/, '');
+	return (
+		id
+			.replace(/[/\\:*?"<>|]/g, '-')
+			// eslint-disable-next-line no-control-regex -- sanitising task names strips control characters
+			.replace(/[\u0000-\u001f]/g, '-')
+			.replace(/-+/g, '-')
+			.replace(/^[\s.-]+/, '')
+			.replace(/[\s.-]+$/, '')
+	);
 }
 
 export function schtasksTaskName(id: string): string {
@@ -227,10 +233,13 @@ export function resolveInstallJob(
 	if (state) {
 		const jobs = Object.values(state.jobs);
 		const byNative = jobs.find((j) => j.nativeId === id || j.name === id);
-		if (byNative) return { id: byNative.nativeId, name: byNative.name, cronExpr: byNative.cronExpr };
+		if (byNative)
+			return { id: byNative.nativeId, name: byNative.name, cronExpr: byNative.cronExpr };
 		const nativeForServerId = Object.entries(state.jobIds).find(([, v]) => v === id)?.[0];
 		if (nativeForServerId) {
-			const j = state.jobs[nativeForServerId];
+			const j = Object.hasOwn(state.jobs, nativeForServerId)
+				? state.jobs[nativeForServerId]
+				: undefined;
 			if (j) return { id: j.nativeId, name: j.name, cronExpr: j.cronExpr };
 		}
 	}

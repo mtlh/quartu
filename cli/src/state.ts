@@ -122,8 +122,7 @@ export interface StateDiff {
 function comparable(j: StateJobSnapshot): string {
 	// Compare fingerprints, not plaintext: identical for legacy state files
 	// that only carry `command`, without diffing on the secret itself.
-	const fingerprint =
-		j.commandFingerprint ?? (j.command ? commandFingerprint(j.command) : null);
+	const fingerprint = j.commandFingerprint ?? (j.command ? commandFingerprint(j.command) : null);
 	return JSON.stringify([
 		j.name,
 		j.cronExpr,
@@ -146,7 +145,7 @@ export function diffJobs(prev: SyncState | null, nextJobs: StateJobSnapshot[]): 
 	let unchanged = 0;
 
 	for (const [id, job] of Object.entries(nextMap)) {
-		const old = prevJobs[id];
+		const old = Object.hasOwn(prevJobs, id) ? prevJobs[id] : undefined;
 		if (!old) added.push(id);
 		else if (comparable(old) !== comparable(job)) changed.push(id);
 		else unchanged += 1;

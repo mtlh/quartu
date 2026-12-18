@@ -1,7 +1,7 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { buildRegistryExport, getDb, verifyToken } from '#lib/server/db';
+import { jsonResponse } from '#lib/server/json';
 
 /**
  * Owner registry export (versioned JSON, machine-token auth; the Settings
@@ -12,9 +12,10 @@ import { buildRegistryExport, getDb, verifyToken } from '#lib/server/db';
  */
 export const GET: RequestHandler = async ({ request }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
-	if (!(await verifyToken(db, token))) return json({ error: 'invalid token' }, { status: 401 });
-	return json(await buildRegistryExport(db));
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
+	if (!(await verifyToken(db, token)))
+		return jsonResponse({ error: 'invalid token' }, { status: 401 });
+	return jsonResponse(await buildRegistryExport(db));
 };

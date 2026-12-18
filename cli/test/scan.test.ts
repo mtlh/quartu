@@ -7,6 +7,10 @@ import {
 	toSyncJob
 } from '../src/scan-windows.js';
 
+const EVERY_DAY = 'Every 1 day(s)';
+const AT_LOGON = 'At logon time';
+const QUARTU_HELLO = '\\Quartu\\hello';
+
 describe('parseCsv', () => {
 	it('handles quoted commas and escaped quotes', () => {
 		const rows = parseCsv('"a,b","say ""hi""",plain\r\n"x","y,z","w"\r\n');
@@ -66,7 +70,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					Schedule: 'Scheduling data is not available in this format.',
 					'Schedule Type': 'Daily ',
 					'Start Time': '03:00:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				}
 			])
 		);
@@ -89,7 +93,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
 					'Start Time': '01:30:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				}
 			])
 		);
@@ -105,7 +109,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 				'Task To Run': 'x.exe',
 				'Schedule Type': 'Daily ',
 				'Start Time': '04:00:00',
-				Days: 'Every 1 day(s)'
+				Days: EVERY_DAY
 			}
 		]);
 		const lines = one.trim().split('\r\n');
@@ -125,7 +129,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
 					'Start Time': '04:00:00',
-					Days: 'Every 1 day(s)',
+					Days: EVERY_DAY,
 					'Next Run Time': '17/12/2026 04:00:00'
 				},
 				{
@@ -155,26 +159,26 @@ describe('parseSchtasksCsv -> jobs', () => {
 					TaskName: '\\Quartu\\On Logon Task',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
-					Schedule: 'At logon time',
-					'Schedule Type': 'At logon time',
+					Schedule: AT_LOGON,
+					'Schedule Type': AT_LOGON,
 					'Start Time': 'N/A'
 				}
 			])
 		);
 		expect(jobs[0]?.cronExpr).toBeNull();
-		expect(jobs[0]?.nativeSchedule).toContain('At logon time');
+		expect(jobs[0]?.nativeSchedule).toContain(AT_LOGON);
 	});
 
 	it('imports only opt-in Quartu-prefixed tasks', () => {
 		const jobs = parseSchtasksCsv(
 			csvWith([
 				{
-					TaskName: '\\Quartu\\hello',
+					TaskName: QUARTU_HELLO,
 					Status: 'Ready',
 					'Task To Run': '"node" "cli.js" run "hello"',
 					'Schedule Type': 'Daily ',
 					'Start Time': '03:00:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				},
 				{
 					TaskName: '\\quartu\\lower',
@@ -182,7 +186,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
 					'Start Time': '04:00:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				},
 				{
 					TaskName: '\\Real Task',
@@ -190,7 +194,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
 					'Start Time': '05:00:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				},
 				{
 					TaskName: '\\Microsoft\\Windows\\Foo',
@@ -198,14 +202,18 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Task To Run': 'x.exe',
 					'Schedule Type': 'Daily ',
 					'Start Time': '06:00:00',
-					Days: 'Every 1 day(s)'
+					Days: EVERY_DAY
 				}
 			])
 		);
-		expect(jobs.map((j) => j.nativeId)).toEqual(['\\Quartu\\hello', '\\quartu\\lower']);
-		expect(isQuartuWrapperTaskId('\\Quartu\\hello')).toBe(true);
+		expect(jobs.map((j) => j.nativeId)).toEqual([QUARTU_HELLO, '\\quartu\\lower']);
+		// eslint-disable-next-line @typescript-eslint/no-deprecated -- compatibility alias intentionally covered
+		expect(isQuartuWrapperTaskId(QUARTU_HELLO)).toBe(true);
+		// eslint-disable-next-line @typescript-eslint/no-deprecated -- compatibility alias intentionally covered
 		expect(isQuartuWrapperTaskId(' \\QUARTU\\x')).toBe(true);
+		// eslint-disable-next-line @typescript-eslint/no-deprecated -- compatibility alias intentionally covered
 		expect(isQuartuWrapperTaskId('\\QuartuX\\sneaky')).toBe(false);
+		// eslint-disable-next-line @typescript-eslint/no-deprecated -- compatibility alias intentionally covered
 		expect(isQuartuWrapperTaskId('\\Microsoft\\Windows\\Foo')).toBe(false);
 	});
 
@@ -216,14 +224,14 @@ describe('parseSchtasksCsv -> jobs', () => {
 					TaskName: '\\Quartu\\Sched Task',
 					Status: 'Ready',
 					'Task To Run': 'x.exe',
-					Schedule: 'At logon time',
-					'Schedule Type': 'At logon time',
+					Schedule: AT_LOGON,
+					'Schedule Type': AT_LOGON,
 					'Start Time': 'N/A'
 				}
 			])
 		);
-		const syncJob = toSyncJob(jobs[0] as (typeof jobs)[0]);
-		expect(syncJob.nativeSchedule).toContain('At logon time');
+		const syncJob = toSyncJob(jobs[0]);
+		expect(syncJob.nativeSchedule).toContain(AT_LOGON);
 		expect(syncJob.nativeId).toBe('\\Quartu\\Sched Task');
 		expect(syncJob.source).toBe('imported');
 		expect(syncJob.target).toBe('local');

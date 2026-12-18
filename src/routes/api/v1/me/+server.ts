@@ -1,15 +1,15 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { getDb, verifyToken } from '#lib/server/db';
+import { jsonResponse } from '#lib/server/json';
 
 export const GET: RequestHandler = async ({ request }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
 	const verified = await verifyToken(db, token);
-	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
+	if (!verified) return jsonResponse({ error: 'invalid token' }, { status: 401 });
 	let machine: { id: string; name: string } | null = null;
 	if (verified.machineId) {
 		const row = await db
@@ -18,5 +18,5 @@ export const GET: RequestHandler = async ({ request }) => {
 			.first<{ id: string; name: string }>();
 		machine = row ?? null;
 	}
-	return json({ ok: true, machine, via: 'machine-token' });
+	return jsonResponse({ ok: true, machine, via: 'machine-token' });
 };

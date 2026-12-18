@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+const HTTP_ROUTE_ATTR = 'http.route';
+const HTTP_TARGET_ATTR = 'http.target';
+const UNKNOWN_ERROR = 'unknown error';
+
 /**
  * Opt-in OpenTelemetry tracing for the Cloudflare Workers runtime.
  *
@@ -118,10 +122,10 @@ const SAFE_RESOURCE_KEYS = new Set([
 const SAFE_ATTRIBUTE_KEYS = new Set([
 	'http.request.method',
 	'http.method',
-	'http.route',
+	HTTP_ROUTE_ATTR,
 	'http.response.status_code',
 	'http.status_code',
-	'http.target',
+	HTTP_TARGET_ATTR,
 	'http.url',
 	'http.host',
 	'http.scheme',
@@ -164,11 +168,11 @@ const URL_ATTRIBUTE_KEYS = new Set([
 	'http.url',
 	'url.full',
 	'url.path',
-	'http.target',
+	HTTP_TARGET_ATTR,
 	'url.origin',
-	'http.route'
+	HTTP_ROUTE_ATTR
 ]);
-const PATH_ONLY_ATTRIBUTE_KEYS = new Set(['http.target', 'http.route', 'url.path']);
+const PATH_ONLY_ATTRIBUTE_KEYS = new Set([HTTP_TARGET_ATTR, HTTP_ROUTE_ATTR, 'url.path']);
 const URL_IN_TEXT = /https?:\/\/[^\s"'<>]+/gi;
 
 /* ---------- config parsing ---------- */
@@ -555,7 +559,7 @@ function spanType(attributes: Attributes): string | undefined {
 
 function hasRoute(attributes: Attributes): boolean {
 	return (
-		attributeString(attributes, 'http.route') !== undefined ||
+		attributeString(attributes, HTTP_ROUTE_ATTR) !== undefined ||
 		attributeString(attributes, 'next.route') !== undefined ||
 		attributeString(attributes, 'sveltekit.route') !== undefined ||
 		attributeString(attributes, 'cloudflare.route') !== undefined
@@ -802,7 +806,9 @@ function startSpanInternal(
 				record.status = { code: SPAN_STATUS.ERROR };
 				record.attributes['error.type'] = error instanceof Error ? error.name : 'Error';
 			},
-			end: () => finishSpan(state, internal),
+			end: () => {
+				finishSpan(state, internal);
+			},
 			isRecording: () => !internal.ended
 		}
 	};
@@ -1145,7 +1151,7 @@ async function readResponseSnippet(res: Response, limit = 200): Promise<string> 
 		while (out.length < limit) {
 			const { done, value } = await reader.read();
 			if (done) break;
-			if (value) out += decoder.decode(value, { stream: true });
+			out += decoder.decode(value, { stream: true });
 		}
 	} catch {
 		// best-effort diagnostic only
@@ -1189,8 +1195,9 @@ const DISABLED_HANDLE: TelemetryHandle = {
 };
 
 function defaultTelemetryEnv(): TelemetryEnv {
-	if (typeof process !== 'undefined' && process.env) return process.env;
-	return {};
+	if (typeof process === 'undefined') return {};
+	const env: NodeJS.ProcessEnv | undefined = (process as { env?: NodeJS.ProcessEnv }).env;
+	return env ?? {};
 }
 
 export function startTelemetry(env: TelemetryEnv = defaultTelemetryEnv()): TelemetryHandle {
@@ -1206,7 +1213,7 @@ export function startTelemetry(env: TelemetryEnv = defaultTelemetryEnv()): Telem
 		onError: (error) => {
 			console.warn(
 				'[telemetry] export failed:',
-				error instanceof Error ? error.message.slice(0, 500) : 'unknown error'
+				error instanceof Error ? error.message.slice(0, 500) : UNKNOWN_ERROR
 			);
 		}
 	});
@@ -1249,7 +1256,7 @@ export async function flushTelemetry(): Promise<void> {
 	} catch (error) {
 		console.warn(
 			'[telemetry] flush failed:',
-			error instanceof Error ? error.message.slice(0, 200) : 'unknown error'
+			error instanceof Error ? error.message.slice(0, 200) : UNKNOWN_ERROR
 		);
 	}
 }
@@ -1262,7 +1269,7 @@ export async function shutdownTelemetry(): Promise<void> {
 	} catch (error) {
 		console.warn(
 			'[telemetry] shutdown failed:',
-			error instanceof Error ? error.message.slice(0, 200) : 'unknown error'
+			error instanceof Error ? error.message.slice(0, 200) : UNKNOWN_ERROR
 		);
 	}
 }

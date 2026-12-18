@@ -7,6 +7,12 @@ import {
 	type RunSeriesBucket
 } from './run-series.ts';
 
+const DAY_17 = '2026-11-17';
+const DAY_18 = '2026-11-18';
+const DEC_16_START = '2026-12-16T00:00:00.000Z';
+const NOV_16_START = '2026-11-16T00:00:00.000Z';
+const DEC_15_NOON = '2026-12-15T12:00:00.000Z';
+
 /**
  * Run-series tests, run with Node's built-in runner (`npm test` at the repo
  * root — no extra deps; Node ≥ 23 strips types). Focus: series are scoped
@@ -36,8 +42,8 @@ function run(startedAt: string, durationMs = 1000, exitCode: number | null = 0) 
 describe('scopeSeriesBucketsToData', () => {
 	it('drops leading and trailing empty buckets, keeps interior gaps', () => {
 		const buckets = [
-			bucket('2026-11-17'),
-			bucket('2026-11-18'),
+			bucket(DAY_17),
+			bucket(DAY_18),
 			bucket('2026-11-19', 2),
 			bucket('2026-11-20'),
 			bucket('2026-11-21', 1),
@@ -51,14 +57,14 @@ describe('scopeSeriesBucketsToData', () => {
 	});
 
 	it('returns [] when nothing was recorded', () => {
-		assert.deepEqual(scopeSeriesBucketsToData([bucket('2026-11-17')]), []);
+		assert.deepEqual(scopeSeriesBucketsToData([bucket(DAY_17)]), []);
 		assert.deepEqual(scopeSeriesBucketsToData([]), []);
 	});
 
 	it('keeps a single recorded bucket', () => {
-		const scoped = scopeSeriesBucketsToData([bucket('2026-11-17'), bucket('2026-11-18', 3)]);
+		const scoped = scopeSeriesBucketsToData([bucket(DAY_17), bucket(DAY_18, 3)]);
 		assert.equal(scoped.length, 1);
-		assert.equal(scoped[0]!.bucketStart.startsWith('2026-11-18'), true);
+		assert.equal(scoped[0].bucketStart.startsWith(DAY_18), true);
 	});
 });
 
@@ -67,8 +73,8 @@ describe('computeRunSeries scoping', () => {
 		const series = computeRunSeries([run('2026-12-16T09:00:00.000Z', 5000)], { now: NOW });
 		assert.equal(series.windowDays, 30);
 		assert.equal(series.buckets.length, 1);
-		assert.equal(series.buckets[0]!.bucketStart, '2026-12-16T00:00:00.000Z');
-		assert.equal(series.buckets[0]!.runCount, 1);
+		assert.equal(series.buckets[0].bucketStart, DEC_16_START);
+		assert.equal(series.buckets[0].runCount, 1);
 	});
 
 	it('keeps gap-filled buckets between the first and last recorded runs', () => {
@@ -80,7 +86,7 @@ describe('computeRunSeries scoping', () => {
 			series.buckets.map((b) => b.bucketStart.slice(0, 10)),
 			['2026-12-14', '2026-12-15', '2026-12-16']
 		);
-		assert.equal(series.buckets[1]!.runCount, 0);
+		assert.equal(series.buckets[1].runCount, 0);
 	});
 
 	it('returns no buckets when no runs fall in the window', () => {
@@ -92,10 +98,10 @@ describe('computeRunSeries scoping', () => {
 		const series = computeRunSeries([run('2026-11-16T18:00:00.000Z', 1234)], { now: NOW });
 		assert.deepEqual(
 			series.buckets.map((b) => b.bucketStart),
-			['2026-11-16T00:00:00.000Z']
+			[NOV_16_START]
 		);
-		assert.equal(series.buckets[0]!.runCount, 1);
-		assert.equal(series.buckets[0]!.avgDurationMs, 1234);
+		assert.equal(series.buckets[0].runCount, 1);
+		assert.equal(series.buckets[0].avgDurationMs, 1234);
 	});
 
 	it('keeps an hourly run between the exact cutoff and the previous bucket boundary', () => {
@@ -105,8 +111,8 @@ describe('computeRunSeries scoping', () => {
 			bucket: 'hour'
 		});
 		assert.equal(series.buckets.length, 1);
-		assert.equal(series.buckets[0]!.bucketStart, '2026-12-15T12:00:00.000Z');
-		assert.equal(series.buckets[0]!.runCount, 1);
+		assert.equal(series.buckets[0].bucketStart, DEC_15_NOON);
+		assert.equal(series.buckets[0].runCount, 1);
 	});
 });
 
@@ -115,7 +121,7 @@ describe('seriesFromAggregateRows scoping', () => {
 		const series = seriesFromAggregateRows(
 			[
 				{
-					bucket: '2026-12-16T00:00:00.000Z',
+					bucket: DEC_16_START,
 					run_count: 4,
 					success_count: 3,
 					failure_count: 1,
@@ -127,9 +133,9 @@ describe('seriesFromAggregateRows scoping', () => {
 			{ now: NOW }
 		);
 		assert.equal(series.buckets.length, 1);
-		assert.equal(series.buckets[0]!.bucketStart, '2026-12-16T00:00:00.000Z');
-		assert.equal(series.buckets[0]!.runCount, 4);
-		assert.equal(series.buckets[0]!.successRate, 0.75);
+		assert.equal(series.buckets[0].bucketStart, DEC_16_START);
+		assert.equal(series.buckets[0].runCount, 4);
+		assert.equal(series.buckets[0].successRate, 0.75);
 	});
 
 	it('returns no buckets for empty aggregate rows', () => {
@@ -140,7 +146,7 @@ describe('seriesFromAggregateRows scoping', () => {
 		const day = seriesFromAggregateRows(
 			[
 				{
-					bucket: '2026-11-16T00:00:00.000Z',
+					bucket: NOV_16_START,
 					run_count: 2,
 					success_count: 1,
 					failure_count: 1,
@@ -152,14 +158,14 @@ describe('seriesFromAggregateRows scoping', () => {
 			{ now: NOW }
 		);
 		assert.equal(day.buckets.length, 1);
-		assert.equal(day.buckets[0]!.bucketStart, '2026-11-16T00:00:00.000Z');
-		assert.equal(day.buckets[0]!.runCount, 2);
-		assert.equal(day.buckets[0]!.successRate, 0.5);
+		assert.equal(day.buckets[0].bucketStart, NOV_16_START);
+		assert.equal(day.buckets[0].runCount, 2);
+		assert.equal(day.buckets[0].successRate, 0.5);
 
 		const hour = seriesFromAggregateRows(
 			[
 				{
-					bucket: '2026-12-15T12:00:00.000Z',
+					bucket: DEC_15_NOON,
 					run_count: 1,
 					success_count: 1,
 					failure_count: 0,
@@ -171,7 +177,7 @@ describe('seriesFromAggregateRows scoping', () => {
 			{ now: new Date('2026-12-16T12:30:00.000Z'), days: 1, bucket: 'hour' }
 		);
 		assert.equal(hour.buckets.length, 1);
-		assert.equal(hour.buckets[0]!.bucketStart, '2026-12-15T12:00:00.000Z');
-		assert.equal(hour.buckets[0]!.runCount, 1);
+		assert.equal(hour.buckets[0].bucketStart, DEC_15_NOON);
+		assert.equal(hour.buckets[0].runCount, 1);
 	});
 });

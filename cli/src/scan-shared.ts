@@ -51,7 +51,7 @@ export function mergeScannedJobs(jobs: ScannedJob[]): ScannedJob[] {
 	}
 	const merged: ScannedJob[] = [];
 	for (const group of groups.values()) {
-		const first = group[0] as ScannedJob;
+		const first = group[0];
 		if (group.length === 1) {
 			merged.push(first);
 			continue;
@@ -61,8 +61,14 @@ export function mergeScannedJobs(jobs: ScannedJob[]): ScannedJob[] {
 			if (job.lastRunAt && (!base.lastRunAt || job.lastRunAt > base.lastRunAt)) base = job;
 		}
 		const sameCron = group.every((job) => job.cronExpr === first.cronExpr);
-		const nextRuns = group.map((j) => j.nextRunAt).filter((v): v is string => v !== null).sort();
-		const lastRuns = group.map((j) => j.lastRunAt).filter((v): v is string => v !== null).sort();
+		const nextRuns = group
+			.map((j) => j.nextRunAt)
+			.filter((v): v is string => v !== null)
+			.sort();
+		const lastRuns = group
+			.map((j) => j.lastRunAt)
+			.filter((v): v is string => v !== null)
+			.sort();
 		merged.push({
 			...base,
 			cronExpr: sameCron ? first.cronExpr : null,

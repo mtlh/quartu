@@ -1,3 +1,4 @@
+const JSON_BODY_REQUIRED = 'JSON body required.';
 /**
  * Pure request-shape validation for the machine-token write endpoints
  * (`POST /api/v1/sync`, `POST /api/v1/cloud/sync`, `POST /api/v1/runs`).
@@ -46,7 +47,7 @@ export function validateSyncJob(raw: unknown, index: number): string | null {
 }
 
 export function validateSyncRequest(body: unknown): string | null {
-	if (!isRecord(body)) return 'JSON body required.';
+	if (!isRecord(body)) return JSON_BODY_REQUIRED;
 	const machine = body.machine;
 	if (!isRecord(machine)) return 'machine object is required.';
 	if (!isNonEmptyString(machine.name)) return 'machine.name must be a non-empty string.';
@@ -57,18 +58,20 @@ export function validateSyncRequest(body: unknown): string | null {
 		return 'machine.cliVersion must be a string.';
 	}
 	if (!Array.isArray(body.jobs)) return 'jobs[] is required.';
-	for (let i = 0; i < body.jobs.length; i++) {
-		const error = validateSyncJob(body.jobs[i], i);
+	const jobs = body.jobs as unknown[];
+	for (let i = 0; i < jobs.length; i++) {
+		const error = validateSyncJob(jobs[i], i);
 		if (error) return error;
 	}
 	return null;
 }
 
 export function validateCloudSyncRequest(body: unknown): string | null {
-	if (!isRecord(body)) return 'JSON body required.';
+	if (!isRecord(body)) return JSON_BODY_REQUIRED;
 	if (!Array.isArray(body.jobs) || body.jobs.length === 0) return 'jobs[] must be non-empty.';
-	for (let i = 0; i < body.jobs.length; i++) {
-		const job = body.jobs[i];
+	const jobs = body.jobs as unknown[];
+	for (let i = 0; i < jobs.length; i++) {
+		const job = jobs[i];
 		if (!isRecord(job)) return `jobs[${i}] must be an object.`;
 		if (!isNonEmptyString(job.nativeId)) return `jobs[${i}].nativeId must be a non-empty string.`;
 		if (!isNonEmptyString(job.name)) return `jobs[${i}].name must be a non-empty string.`;
@@ -87,7 +90,7 @@ export function validateCloudSyncRequest(body: unknown): string | null {
 }
 
 export function validateRunReport(body: unknown): string | null {
-	if (!isRecord(body)) return 'JSON body required.';
+	if (!isRecord(body)) return JSON_BODY_REQUIRED;
 	if (!isNonEmptyString(body.nativeId)) return 'nativeId must be a non-empty string.';
 	if (typeof body.exitCode !== 'number' || !Number.isFinite(body.exitCode)) {
 		return 'numeric exitCode is required.';

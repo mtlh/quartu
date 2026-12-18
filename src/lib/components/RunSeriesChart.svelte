@@ -29,13 +29,13 @@
 	// Gaps between recorded runs stay, so lines still break where no runs exited.
 	const scopedBuckets = $derived(scopeSeriesBucketsToData(series.buckets));
 	const domainStart = $derived(
-		scopedBuckets.length > 0 ? new Date(scopedBuckets[0]!.bucketStart).getTime() : Date.now()
+		scopedBuckets.length > 0 ? new Date(scopedBuckets[0].bucketStart).getTime() : Date.now()
 	);
 	const domainEnd = $derived(domainStart + Math.max(1, scopedBuckets.length) * bucketMs);
 
 	const durationPoints = $derived(
 		runs
-			.filter((r) => r.durationMs !== null && r.durationMs !== undefined)
+			.filter((r) => r.durationMs !== null)
 			.map((r) => ({ t: new Date(r.startedAt).getTime(), run: r }))
 			.filter((p) => p.t >= domainStart && p.t < domainEnd)
 			.sort((a, b) => a.t - b.t)
@@ -45,8 +45,8 @@
 	// a centred hour-wide domain), instead of the bucket/window span.
 	const durationDomain = $derived.by(() => {
 		if (durationPoints.length === 0) return null;
-		const first = durationPoints[0]!.t;
-		const last = durationPoints[durationPoints.length - 1]!.t;
+		const first = durationPoints[0].t;
+		const last = durationPoints[durationPoints.length - 1].t;
 		const span = last - first;
 		const pad = span > 0 ? span * 0.1 : 1_800_000;
 		return { start: first - pad, end: last + pad };
@@ -101,8 +101,8 @@
 	// Actual recorded range of the scoped buckets (null when nothing recorded).
 	const rangeLabel = $derived.by(() => {
 		if (scopedBuckets.length === 0) return null;
-		const first = fmtBucket(scopedBuckets[0]!);
-		const last = fmtBucket(scopedBuckets[scopedBuckets.length - 1]!);
+		const first = fmtBucket(scopedBuckets[0]);
+		const last = fmtBucket(scopedBuckets[scopedBuckets.length - 1]);
 		return first === last ? first : `${first} – ${last}`;
 	});
 	const windowPhrase = $derived(
@@ -186,21 +186,21 @@
 				</circle>
 			{/each}
 			{#if durationPoints.length > 0}
-				{#if durationPoints[0]!.t === durationPoints[durationPoints.length - 1]!.t}
+				{#if durationPoints[0].t === durationPoints[durationPoints.length - 1].t}
 					<text
 						class="chart-label"
-						x={xForTime(durationPoints[0]!.t)}
+						x={xForTime(durationPoints[0].t)}
 						y={H - 8}
 						text-anchor="middle"
 					>
-						{fmtPointTime(durationPoints[0]!.t)}
+						{fmtPointTime(durationPoints[0].t)}
 					</text>
 				{:else}
 					<text class="chart-label" x={PAD.left} y={H - 8}>
-						{fmtPointTime(durationPoints[0]!.t)}
+						{fmtPointTime(durationPoints[0].t)}
 					</text>
 					<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-						{fmtPointTime(durationPoints[durationPoints.length - 1]!.t)}
+						{fmtPointTime(durationPoints[durationPoints.length - 1].t)}
 					</text>
 				{/if}
 			{/if}
@@ -254,10 +254,10 @@
 			{/each}
 			{#if scopedBuckets.length > 0}
 				<text class="chart-label" x={PAD.left} y={H - 8}>
-					{fmtBucket(scopedBuckets[0]!)}
+					{fmtBucket(scopedBuckets[0])}
 				</text>
 				<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-					{fmtBucket(scopedBuckets[scopedBuckets.length - 1]!)}
+					{fmtBucket(scopedBuckets[scopedBuckets.length - 1])}
 				</text>
 			{/if}
 		</svg>

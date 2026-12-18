@@ -46,7 +46,7 @@ export async function pruneOldRuns(
 			)
 			.bind(cutoff, RUN_RETENTION_BATCH_SIZE)
 			.run();
-		const changes = Number(res.meta?.changes ?? 0);
+		const changes = res.meta.changes;
 		deleted += changes;
 		if (changes < RUN_RETENTION_BATCH_SIZE) break;
 	}

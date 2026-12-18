@@ -12,6 +12,9 @@ import {
 	unsupportedCronMessage
 } from '../src/install.js';
 
+const WEEKDAY_CRON = '0 3 * * 1-5';
+const QUARTU_HELLO = '\\Quartu\\hello';
+
 describe('cronToSchtasks', () => {
 	it.each([
 		['* * * * *', { sc: 'MINUTE', mo: 1 }],
@@ -41,7 +44,7 @@ describe('cronToSchtasks', () => {
 	});
 
 	it.each([
-		'0 3 * * 1-5', // dow range (numeric)
+		WEEKDAY_CRON, // dow range (numeric)
 		'0 3 * * MON-FRI', // dow range (named) — refuses exactly like 1-5
 		'0 3 1-10 * *', // dom range
 		'0 3 * 1 *', // month restricted
@@ -72,7 +75,7 @@ describe('cronToSchtasks', () => {
 
 describe('task name sanitization', () => {
 	it('prefixes the Quartu namespace', () => {
-		expect(schtasksTaskName('hello')).toBe('\\Quartu\\hello');
+		expect(schtasksTaskName('hello')).toBe(QUARTU_HELLO);
 	});
 
 	it('strips path/illegal characters and leading dots/spaces', () => {
@@ -87,7 +90,7 @@ describe('task name sanitization', () => {
 	});
 
 	it('only recognises single-segment \\Quartu\\ names', () => {
-		expect(isQuartuTaskName('\\Quartu\\hello')).toBe(true);
+		expect(isQuartuTaskName(QUARTU_HELLO)).toBe(true);
 		expect(isQuartuTaskName('\\Microsoft\\Windows\\Foo')).toBe(false);
 		expect(isQuartuTaskName('\\Quartu\\a\\b')).toBe(false);
 		expect(isQuartuTaskName('Quartu\\hello')).toBe(false);
@@ -129,14 +132,14 @@ describe('schtasks arg construction', () => {
 	it('builds a daily /create with /f overwrite', () => {
 		expect(
 			buildCreateArgs({
-				taskName: '\\Quartu\\hello',
+				taskName: QUARTU_HELLO,
 				tr: '"node" "cli.js" -c "cfg" run "hello"',
 				schedule: { sc: 'DAILY', st: '03:00' }
 			})
 		).toEqual([
 			'/create',
 			'/tn',
-			'\\Quartu\\hello',
+			QUARTU_HELLO,
 			'/tr',
 			'"node" "cli.js" -c "cfg" run "hello"',
 			'/sc',
@@ -153,11 +156,22 @@ describe('schtasks arg construction', () => {
 			tr: 't',
 			schedule: { sc: 'MINUTE', mo: 5 }
 		});
-		expect(args).toEqual(['/create', '/tn', '\\Quartu\\x', '/tr', 't', '/sc', 'MINUTE', '/mo', '5', '/f']);
+		expect(args).toEqual([
+			'/create',
+			'/tn',
+			'\\Quartu\\x',
+			'/tr',
+			't',
+			'/sc',
+			'MINUTE',
+			'/mo',
+			'5',
+			'/f'
+		]);
 	});
 
 	it('builds a delete confined to the given task name', () => {
-		expect(buildDeleteArgs('\\Quartu\\hello')).toEqual(['/delete', '/tn', '\\Quartu\\hello', '/f']);
+		expect(buildDeleteArgs(QUARTU_HELLO)).toEqual(['/delete', '/tn', QUARTU_HELLO, '/f']);
 	});
 });
 
@@ -190,12 +204,16 @@ describe('resolveInstallJob / messages', () => {
 			},
 			jobIds: {}
 		};
-		expect(resolveInstallJob('\\Native\\Job', { projectJobs: [], state })?.cronExpr).toBe('0 5 * * *');
+		expect(resolveInstallJob('\\Native\\Job', { projectJobs: [], state })?.cronExpr).toBe(
+			'0 5 * * *'
+		);
 		expect(resolveInstallJob('nope', { projectJobs, state })).toBeNull();
 	});
 
 	it('unsupported message names the expr and the manual path', () => {
-		expect(unsupportedCronMessage('0 3 * * 1-5')).toContain('unsupported cron for schtasks install: 0 3 * * 1-5');
-		expect(unsupportedCronMessage('0 3 * * 1-5')).toContain('quartu sync');
+		expect(unsupportedCronMessage(WEEKDAY_CRON)).toContain(
+			'unsupported cron for schtasks install: 0 3 * * 1-5'
+		);
+		expect(unsupportedCronMessage(WEEKDAY_CRON)).toContain('quartu sync');
 	});
 });

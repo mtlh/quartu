@@ -27,10 +27,20 @@ import {
 	type SpanRecord
 } from './telemetry.ts';
 
+const TRACE_ENDPOINT = 'https://pulse.example.test/v1/traces';
+const SERVICE_NAME = 'quartu-api';
+const SYNC_PATH = '/api/v1/sync';
+const BEARER_SECRET = 'Bearer secret';
+const GET_SYNC_SPAN = 'GET /api/v1/sync';
+const MIDDLEWARE_SPAN = 'middleware GET';
+const FAILING_SPAN = 'quartu.failing_operation';
+
 async function closeServer(server: Server): Promise<void> {
 	await new Promise<void>((resolve) => {
-		server.close(() => resolve());
-		server.closeAllConnections?.();
+		server.close(() => {
+			resolve();
+		});
+		server.closeAllConnections();
 	});
 }
 
@@ -110,12 +120,12 @@ test('honours OTEL_SDK_DISABLED and rejects non-JSON protocols', () => {
 
 test('builds service resource, headers, compression, sampler and batch config', () => {
 	const config = buildTelemetryConfig({
-		OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://pulse.example.test/v1/traces',
+		OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: TRACE_ENDPOINT,
 		OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
 		OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=Bearer test-key,X-Env=base',
 		OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'X-Env=traces',
 		OTEL_EXPORTER_OTLP_COMPRESSION: 'gzip',
-		OTEL_SERVICE_NAME: 'quartu-api',
+		OTEL_SERVICE_NAME: SERVICE_NAME,
 		OTEL_RESOURCE_ATTRIBUTES:
 			'deployment.environment=staging,service.version=1.2.3,user.email=leak%40example.test,host.name=secret-host',
 		OTEL_TRACES_SAMPLER: 'parentbased_traceidratio',
@@ -126,14 +136,14 @@ test('builds service resource, headers, compression, sampler and batch config', 
 		OTEL_BSP_EXPORT_TIMEOUT: '9000'
 	});
 	assert.ok(config);
-	assert.equal(config.serviceName, 'quartu-api');
+	assert.equal(config.serviceName, SERVICE_NAME);
 	assert.equal(config.serviceVersion, '1.2.3');
 	assert.deepEqual(config.resourceAttributes, {
 		'deployment.environment': 'staging',
 		'service.version': '1.2.3',
-		'service.name': 'quartu-api'
+		'service.name': SERVICE_NAME
 	});
-	assert.equal(config.endpoint, 'https://pulse.example.test/v1/traces');
+	assert.equal(config.endpoint, TRACE_ENDPOINT);
 	assert.deepEqual(config.headers, { Authorization: 'Bearer test-key', 'X-Env': 'traces' });
 	assert.equal(config.compression, 'gzip');
 	assert.deepEqual(config.sampler, { type: 'parentbased_traceidratio', ratio: 0.25 });
@@ -145,7 +155,7 @@ test('builds service resource, headers, compression, sampler and batch config', 
 
 test('defaults service name to quartu and parses helpers safely', () => {
 	const config = buildTelemetryConfig({
-		OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://pulse.example.test/v1/traces'
+		OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: TRACE_ENDPOINT
 	});
 	assert.ok(config);
 	assert.equal(config.serviceName, 'quartu');
@@ -193,12 +203,12 @@ test('keeps safe quartu job identity attributes', () => {
 test('redacts sensitive attributes, URLs, span names and status messages', () => {
 	const attrs = sanitizeSpanAttributes({
 		'http.request.method': 'GET',
-		'http.route': '/api/v1/sync',
+		'http.route': SYNC_PATH,
 		'http.target': '/api/v1/sync?q=personal%20name&token=abc',
 		'http.url': 'https://alice:password@example.test:8443/v1/finance/search?q=personal#frag',
 		'url.full': 'https://example.test/chart/AAPL?period1=1',
-		authorization: 'Bearer secret',
-		'http.request.header.authorization': 'Bearer secret',
+		authorization: BEARER_SECRET,
+		'http.request.header.authorization': BEARER_SECRET,
 		'http.request.header.cookie': 'quartu_session=secret',
 		cookie: 'secret',
 		'http.request.body': '{"password":"hunter2"}',
@@ -214,8 +224,8 @@ test('redacts sensitive attributes, URLs, span names and status messages', () =>
 	});
 	assert.deepEqual(attrs, {
 		'http.request.method': 'GET',
-		'http.route': '/api/v1/sync',
-		'http.target': '/api/v1/sync',
+		'http.route': SYNC_PATH,
+		'http.target': SYNC_PATH,
 		'http.url': 'https://example.test:8443/v1/finance/search',
 		'url.full': 'https://example.test/chart/AAPL',
 		'next.route': '/api/search',
@@ -231,7 +241,7 @@ test('redacts sensitive attributes, URLs, span names and status messages', () =>
 		sanitizeSpanName('fetch GET https://query.example.test/v8/chart/AAPL?period1=1&crumb=secret'),
 		'fetch GET https://query.example.test/v8/chart/AAPL'
 	);
-	assert.equal(sanitizeSpanName('GET /api/v1/sync?q=personal'), 'GET /api/v1/sync');
+	assert.equal(sanitizeSpanName('GET /api/v1/sync?q=personal'), GET_SYNC_SPAN);
 	assert.equal(sanitizeSpanName('   '), '(unnamed)');
 	assert.deepEqual(sanitizeSpanStatus({ code: 2, message: "SQL error near 'jobs'" }), { code: 2 });
 
@@ -240,13 +250,13 @@ test('redacts sensitive attributes, URLs, span names and status messages', () =>
 			traceId: 'a'.repeat(32),
 			spanId: 'b'.repeat(16),
 			name: 'GET /api/v1/sync?token=secret',
-			attributes: { authorization: 'Bearer secret', 'quartu.operation': 'sync' },
+			attributes: { authorization: BEARER_SECRET, 'quartu.operation': 'sync' },
 			status: { code: 2, message: 'secret status message' },
 			events: [{ name: 'exception', attributes: { 'exception.message': 'secret' } }],
 			links: [{ context: { traceId: 'c'.repeat(32) } }]
 		})
 	);
-	assert.equal(record.name, 'GET /api/v1/sync');
+	assert.equal(record.name, GET_SYNC_SPAN);
 	assert.deepEqual(record.status, { code: 2 });
 	assert.deepEqual(record.events, []);
 	assert.deepEqual(record.links, []);
@@ -272,7 +282,7 @@ test('filters low-value lifecycle/proxy spans and keeps failures and app work', 
 			'http.request.method': 'GET',
 			'sveltekit.span_type': 'SvelteKit.request'
 		}),
-		qualitySpan('middleware GET', {
+		qualitySpan(MIDDLEWARE_SPAN, {
 			'http.request.method': 'GET',
 			'sveltekit.span_type': 'Middleware.execute'
 		}),
@@ -296,9 +306,9 @@ test('filters low-value lifecycle/proxy spans and keeps failures and app work', 
 		'POST /api/v1/sync',
 		{
 			'http.request.method': 'POST',
-			'http.route': '/api/v1/sync',
+			'http.route': SYNC_PATH,
 			'http.response.status_code': 200,
-			'next.route': '/api/v1/sync',
+			'next.route': SYNC_PATH,
 			'sveltekit.span_type': 'SvelteKit.handle'
 		},
 		0,
@@ -309,7 +319,7 @@ test('filters low-value lifecycle/proxy spans and keeps failures and app work', 
 		'sveltekit.span_type': 'SvelteKit.render'
 	});
 	const handlerSpan = qualitySpan('executing handler /api/v1/sync', {
-		'http.route': '/api/v1/sync',
+		'http.route': SYNC_PATH,
 		'sveltekit.span_type': 'SvelteKit.handler'
 	});
 	const fetchSpan = qualitySpan('fetch GET https://api.github.com/user', {
@@ -346,7 +356,7 @@ test('filters low-value lifecycle/proxy spans and keeps failures and app work', 
 			'http.request.method': 'GET',
 			'sveltekit.span_type': 'SvelteKit.request'
 		}),
-		qualitySpan('middleware GET', { 'sveltekit.span_type': 'Middleware.execute' }),
+		qualitySpan(MIDDLEWARE_SPAN, { 'sveltekit.span_type': 'Middleware.execute' }),
 		routeSpan,
 		qualitySpan('bootstrap', { 'sveltekit.span_type': 'SvelteKit.bootstrap' }),
 		renderSpan,
@@ -383,9 +393,9 @@ test('groups complete traces, drops noise traces and never splits a trace across
 	const rootA = traceSpan({
 		traceId: traceA,
 		spanId: 'a000000000000001',
-		name: 'GET /api/v1/sync',
+		name: GET_SYNC_SPAN,
 		kind: SPAN_KIND.SERVER,
-		attributes: { 'http.request.method': 'GET', 'http.route': '/api/v1/sync' },
+		attributes: { 'http.request.method': 'GET', 'http.route': SYNC_PATH },
 		isLocalRoot: true
 	});
 	const childA1 = traceSpan({
@@ -492,7 +502,7 @@ test('groups complete traces, drops noise traces and never splits a trace across
 			traceId: noiseTrace,
 			spanId: 'c000000000000002',
 			parentSpanId: 'c000000000000001',
-			name: 'middleware GET',
+			name: MIDDLEWARE_SPAN,
 			attributes: {}
 		})
 	);
@@ -538,7 +548,7 @@ test('exports OTLP/HTTP JSON with gzip, resource attributes and redaction', asyn
 			'GET /api/v1/sync?q=personal-name',
 			{
 				'http.request.method': 'GET',
-				'http.route': '/api/v1/sync',
+				'http.route': SYNC_PATH,
 				'http.target': '/api/v1/sync?q=personal-name&token=secret-token',
 				'http.url': 'https://user:pass@example.test/api/v1/sync?q=personal-name#frag',
 				'quartu.provider': 'github',
@@ -557,7 +567,7 @@ test('exports OTLP/HTTP JSON with gzip, resource attributes and redaction', asyn
 					() => 'ok'
 				);
 				try {
-					await withSpan('quartu.failing_operation', { 'quartu.operation': 'fail' }, () => {
+					await withSpan(FAILING_SPAN, { 'quartu.operation': 'fail' }, () => {
 						throw new TypeError('secret error details');
 					});
 				} catch {
@@ -612,19 +622,19 @@ test('exports OTLP/HTTP JSON with gzip, resource attributes and redaction', asyn
 
 		const spans = resourceSpans.scopeSpans.flatMap((scope) => scope.spans);
 		assert.deepEqual(spans.map((span) => span.name).sort(), [
-			'GET /api/v1/sync',
+			GET_SYNC_SPAN,
 			'quartu.db.load_dashboard',
-			'quartu.failing_operation'
+			FAILING_SPAN
 		]);
 		// All spans share one trace id and arrived in a single request.
-		const root = spans.find((span) => span.name === 'GET /api/v1/sync');
+		const root = spans.find((span) => span.name === GET_SYNC_SPAN);
 		assert.ok(root);
 		assert.equal(root.status.code, SPAN_STATUS.OK);
 		assert.equal('message' in root.status, false);
 		const attrs = new Map(root.attributes.map((entry) => [entry.key, entry.value]));
 		assert.deepEqual(attrs.get('http.request.method'), { stringValue: 'GET' });
-		assert.deepEqual(attrs.get('http.route'), { stringValue: '/api/v1/sync' });
-		assert.deepEqual(attrs.get('http.target'), { stringValue: '/api/v1/sync' });
+		assert.deepEqual(attrs.get('http.route'), { stringValue: SYNC_PATH });
+		assert.deepEqual(attrs.get('http.target'), { stringValue: SYNC_PATH });
 		assert.deepEqual(attrs.get('http.url'), { stringValue: 'https://example.test/api/v1/sync' });
 		assert.deepEqual(attrs.get('quartu.provider'), { stringValue: 'github' });
 		assert.deepEqual(attrs.get('http.response.status_code'), { intValue: 200 });
@@ -636,7 +646,7 @@ test('exports OTLP/HTTP JSON with gzip, resource attributes and redaction', asyn
 		]) {
 			assert.equal(attrs.has(forbidden), false, `${forbidden} must not be exported`);
 		}
-		const failed = spans.find((span) => span.name === 'quartu.failing_operation');
+		const failed = spans.find((span) => span.name === FAILING_SPAN);
 		assert.ok(failed);
 		assert.equal(failed.status.code, 2);
 		const failedAttrs = new Map(failed.attributes.map((entry) => [entry.key, entry.value]));

@@ -30,6 +30,10 @@ import { buildSpawnSpec, killProcessTree } from '../src/run.js';
 import { runDoctor } from '../src/doctor.js';
 import type { ChildProcess } from 'node:child_process';
 
+const NIGHTLY_NATIVE_ID = 'quartu:nightly';
+const NAMED_CRON = '0 9 * JAN MON';
+const WEEKDAY_CRON = '15 9 * * 1-5';
+
 const FOREIGN = [
 	'# my backup',
 	'PATH=/usr/local/bin',
@@ -46,7 +50,7 @@ describe('parseQuartuCrontab (opt-in discovery)', () => {
 		const jobs = parseQuartuCrontab(text, { timezone: 'Europe/London' });
 		expect(jobs).toHaveLength(1);
 		expect(jobs[0]).toMatchObject({
-			nativeId: 'quartu:nightly',
+			nativeId: NIGHTLY_NATIVE_ID,
 			name: 'nightly',
 			cronExpr: '0 3 * * *',
 			timezone: 'Europe/London',
@@ -82,7 +86,7 @@ describe('parseQuartuCrontab (opt-in discovery)', () => {
 		);
 		expect(jobs.map((j) => [j.name, j.cronExpr, j.nativeSchedule])).toEqual([
 			['daily-job', '@daily', '@daily'],
-			['named-job', '0 9 * JAN MON', '0 9 * JAN MON'],
+			['named-job', NAMED_CRON, NAMED_CRON],
 			['boot-job', null, '@reboot']
 		]);
 		expect(jobs[0]?.command).toBe('/bin/daily');
@@ -101,11 +105,11 @@ describe('parseQuartuCrontab (opt-in discovery)', () => {
 
 	it('toSyncJob is metadata-only (fingerprint, never the plaintext command)', () => {
 		const [job] = parseQuartuCrontab('0 3 * * * /secret/path --token hunter2 # quartu:nightly\n');
-		const sync = toSyncJob(job as (typeof job));
+		const sync = toSyncJob(job);
 		expect(sync.commandFingerprint).toMatch(/^[0-9a-f]{64}$/);
 		expect(JSON.stringify(sync)).not.toContain('/secret/path');
 		expect(JSON.stringify(sync)).not.toContain('hunter2');
-		expect(sync.nativeId).toBe('quartu:nightly');
+		expect(sync.nativeId).toBe(NIGHTLY_NATIVE_ID);
 	});
 
 	it('merges duplicate managed lines for one segment', () => {
@@ -123,15 +127,15 @@ describe('crontab render/upsert/remove safety', () => {
 	it('render -> parse round-trip', () => {
 		const line = renderManagedCrontabLine({
 			segment: 'nightly',
-			cronExpr: '15 9 * * 1-5',
+			cronExpr: WEEKDAY_CRON,
 			command: "'/usr/bin/node' '/opt/quartu/cli.js' run 'nightly'"
 		});
 		expect(line).toBe(
 			"15 9 * * 1-5 '/usr/bin/node' '/opt/quartu/cli.js' run 'nightly' # quartu:nightly"
 		);
 		const [job] = parseQuartuCrontab(`${line}\n`);
-		expect(job?.cronExpr).toBe('15 9 * * 1-5');
-		expect(job?.command).toContain("run 'nightly'");
+		expect(job.cronExpr).toBe(WEEKDAY_CRON);
+		expect(job.command).toContain("run 'nightly'");
 	});
 
 	it('upsert replaces only the same segment and preserves every foreign line verbatim', () => {
@@ -152,9 +156,9 @@ describe('crontab render/upsert/remove safety', () => {
 	});
 
 	it('upsert into an empty crontab creates exactly one line', () => {
-		expect(upsertManagedCrontabEntry('', { segment: 'a', cronExpr: '* * * * *', command: '/bin/a' })).toBe(
-			'* * * * * /bin/a # quartu:a\n'
-		);
+		expect(
+			upsertManagedCrontabEntry('', { segment: 'a', cronExpr: '* * * * *', command: '/bin/a' })
+		).toBe('* * * * * /bin/a # quartu:a\n');
 	});
 
 	it('remove deletes only exact-segment managed lines (enabled or disabled)', () => {
@@ -185,7 +189,7 @@ describe('POSIX cron validation, segments, and quoting', () => {
 			'* * * * *',
 			'*/15 * * * *',
 			'0 3 * * *',
-			'15 9 * * 1-5',
+			WEEKDAY_CRON,
 			'0 3 * 1 *',
 			'30 4 29 2 *',
 			'0 3 1 * 1', // dom+dow both restricted: native cron OR semantics
@@ -198,7 +202,7 @@ describe('POSIX cron validation, segments, and quoting', () => {
 	it('cronToCrontab normalises the extended dialect (aliases, names, ?)', () => {
 		expect(cronToCrontab('@daily')).toBe('0 0 * * *');
 		expect(cronToCrontab('@weekly')).toBe('0 0 * * 0');
-		expect(cronToCrontab('0 9 * JAN MON')).toBe('0 9 * 1 1');
+		expect(cronToCrontab(NAMED_CRON)).toBe('0 9 * 1 1');
 		expect(cronToCrontab('0 9 ? * MON-FRI')).toBe('0 9 * * 1-5');
 	});
 
@@ -215,7 +219,9 @@ describe('POSIX cron validation, segments, and quoting', () => {
 		]) {
 			expect(cronToCrontab(expr), expr).toBeNull();
 		}
-		expect(unsupportedPosixCronMessage('@reboot')).toContain('unsupported cron for crontab install: @reboot');
+		expect(unsupportedPosixCronMessage('@reboot')).toContain(
+			'unsupported cron for crontab install: @reboot'
+		);
 		expect(unsupportedPosixCronMessage('@reboot')).toContain('quartu sync');
 	});
 
@@ -230,7 +236,7 @@ describe('POSIX cron validation, segments, and quoting', () => {
 	});
 
 	it('quotes POSIX args and builds the scheduled run command', () => {
-		expect(quotePosixArg("/home/a b/node")).toBe("'/home/a b/node'");
+		expect(quotePosixArg('/home/a b/node')).toBe("'/home/a b/node'");
 		expect(quotePosixArg("a'b")).toBe(`'a'\\''b'`);
 		expect(
 			buildPosixRunCommand({
@@ -246,7 +252,11 @@ describe('POSIX cron validation, segments, and quoting', () => {
 });
 
 /** Fake `crontab` binary: -l (optionally "no crontab"), - reads stdin. */
-function fakeCrontab(initial: string | null): { runner: CommandRunner; get: () => string | null; calls: CommandRunnerInput[] } {
+function fakeCrontab(initial: string | null): {
+	runner: CommandRunner;
+	get: () => string | null;
+	calls: CommandRunnerInput[];
+} {
 	let stored: string | null = initial;
 	const calls: CommandRunnerInput[] = [];
 	const runner: CommandRunner = async (input) => {
@@ -272,22 +282,30 @@ describe.each(['linux', 'darwin'] as const)('simulated %s crontab backend', (pla
 	it('install -> scan -> reinstall -> uninstall round-trip preserves foreign lines', async () => {
 		const fake = fakeCrontab(`${FOREIGN}\n`);
 		const installed = await installPosixEntry(
-			{ segment: 'nightly', cronExpr: '0 3 * * *', command: "'/usr/bin/node' '/opt/cli.js' run 'nightly'" },
+			{
+				segment: 'nightly',
+				cronExpr: '0 3 * * *',
+				command: "'/usr/bin/node' '/opt/cli.js' run 'nightly'"
+			},
 			{ platform, runner: fake.runner }
 		);
-		expect(installed).toMatchObject({ segment: 'nightly', nativeId: 'quartu:nightly', verified: true });
+		expect(installed).toMatchObject({
+			segment: 'nightly',
+			nativeId: NIGHTLY_NATIVE_ID,
+			verified: true
+		});
 		expect(fake.get()).toBe(
 			`${FOREIGN}\n0 3 * * * '/usr/bin/node' '/opt/cli.js' run 'nightly' # quartu:nightly\n`
 		);
 
 		const scanned = await scanPosixTasks({ platform, runner: fake.runner });
 		expect(scanned).toHaveLength(1);
-		expect(scanned[0]?.nativeId).toBe('quartu:nightly');
+		expect(scanned[0]?.nativeId).toBe(NIGHTLY_NATIVE_ID);
 		expect(scanned[0]?.cronExpr).toBe('0 3 * * *');
 
 		// Dispatch agrees with the direct POSIX scan.
 		const dispatched = await scanNativeTasks({ platform, runner: fake.runner });
-		expect(dispatched.map((j) => j.nativeId)).toEqual(['quartu:nightly']);
+		expect(dispatched.map((j) => j.nativeId)).toEqual([NIGHTLY_NATIVE_ID]);
 		expect(nativeSchedulerLabel(platform)).toBe('user crontab');
 
 		// Reinstall replaces in place (still exactly one managed line).
@@ -299,8 +317,11 @@ describe.each(['linux', 'darwin'] as const)('simulated %s crontab backend', (pla
 		expect(fake.get()).toContain('30 3 * * * /bin/new # quartu:nightly');
 
 		// Uninstall removes only the managed line.
-		const removed = await uninstallPosixEntry({ id: 'quartu:nightly' }, { platform, runner: fake.runner });
-		expect(removed).toMatchObject({ segment: 'nightly', nativeId: 'quartu:nightly', removed: 1 });
+		const removed = await uninstallPosixEntry(
+			{ id: NIGHTLY_NATIVE_ID },
+			{ platform, runner: fake.runner }
+		);
+		expect(removed).toMatchObject({ segment: 'nightly', nativeId: NIGHTLY_NATIVE_ID, removed: 1 });
 		expect(fake.get()).toBe(`${FOREIGN}\n`);
 
 		// Second uninstall: exit-1 style CrontabError, crontab untouched.
@@ -327,16 +348,20 @@ describe.each(['linux', 'darwin'] as const)('simulated %s crontab backend', (pla
 				stderr: 'permission denied'
 			});
 		};
-		await expect(readUserCrontab({ platform, runner: failing })).rejects.toThrow(/permission denied/);
-		await expect(scanPosixTasks({ platform, runner: failing })).rejects.toThrow(/permission denied/);
+		await expect(readUserCrontab({ platform, runner: failing })).rejects.toThrow(
+			/permission denied/
+		);
+		await expect(scanPosixTasks({ platform, runner: failing })).rejects.toThrow(
+			/permission denied/
+		);
 	});
 
 	it('rejects the POSIX backend on win32 (dispatch stays explicit)', async () => {
 		expect(isPosixPlatform(platform)).toBe(true);
 		const fake = fakeCrontab('');
-		await expect(
-			scanPosixTasks({ platform: 'win32', runner: fake.runner })
-		).rejects.toMatchObject({ name: 'CrontabError' });
+		await expect(scanPosixTasks({ platform: 'win32', runner: fake.runner })).rejects.toMatchObject({
+			name: 'CrontabError'
+		});
 		expect(nativeSchedulerLabel('win32')).toBe('Task Scheduler');
 	});
 });
@@ -364,10 +389,9 @@ describe('doctor on POSIX', () => {
 			throw new CrontabError('crontab -l failed: boom', { stderr: 'boom' });
 		};
 		const result = await runDoctor({ platform: 'darwin', runner: failing });
-		expect(result.checks.find((c) => c.name === 'crontab')).toMatchObject({
-			status: 'fail',
-			detail: expect.stringContaining('boom')
-		});
+		const check = result.checks.find((c) => c.name === 'crontab');
+		expect(check?.status).toBe('fail');
+		expect(check?.detail).toContain('boom');
 	});
 });
 

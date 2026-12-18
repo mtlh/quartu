@@ -1,4 +1,3 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import {
@@ -12,6 +11,7 @@ import {
 } from '#lib/server/db';
 import { withSpan } from '#lib/telemetry';
 import { validateSyncRequest } from '#lib/server/sync-input';
+import { jsonResponse } from '#lib/server/json';
 
 interface Body {
 	machine?: { name?: string; os?: string; cliVersion?: string };
@@ -20,21 +20,21 @@ interface Body {
 
 export const POST: RequestHandler = async ({ request }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
 	const verified = await verifyToken(db, token);
-	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
+	if (!verified) return jsonResponse({ error: 'invalid token' }, { status: 401 });
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
+	if (!body) return jsonResponse({ error: 'JSON body required' }, { status: 400 });
 	const inputError = validateSyncRequest(body);
-	if (inputError) return json({ error: inputError }, { status: 400 });
+	if (inputError) return jsonResponse({ error: inputError }, { status: 400 });
 	const machine = body.machine as { name: string; os?: string; cliVersion?: string };
 	const jobs = body.jobs as SyncJobInput[];
 
 	const bindError = await checkAndBindTokenMachine(db, verified, machine.name);
-	if (bindError) return json({ error: bindError }, { status: 403 });
+	if (bindError) return jsonResponse({ error: bindError }, { status: 403 });
 
 	const machineId = await upsertMachine(
 		db,
@@ -54,8 +54,9 @@ export const POST: RequestHandler = async ({ request }) => {
 		cronExpr: job.cronExpr ?? null,
 		timezone: job.timezone ?? null,
 		commandFingerprint: job.commandFingerprint ?? null,
+		// eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy plaintext command is hashed and discarded
 		command: typeof job.command === 'string' ? job.command : '',
-		enabled: job.enabled ?? false,
+		enabled: job.enabled,
 		target: 'local',
 		source: 'imported',
 		url: null,
@@ -65,7 +66,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		lastStatus: job.lastStatus ?? null,
 		tags: []
 	}));
-	const jobIds = (await withSpan(
+	const jobIds = await withSpan<Record<string, string>>(
 		'quartu.sync.apply',
 		{
 			'quartu.component': 'api',
@@ -73,6 +74,6 @@ export const POST: RequestHandler = async ({ request }) => {
 			'quartu.provider': 'registry'
 		},
 		() => syncJobs(db, machineId, forcedJobs)
-	)) as Record<string, string>;
-	return json({ machineId, jobIds, accepted: jobs.length });
+	);
+	return jsonResponse({ machineId, jobIds, accepted: jobs.length });
 };

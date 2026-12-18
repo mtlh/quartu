@@ -3,7 +3,7 @@ import type { RequestHandler } from './$types';
 import { OAUTH_NEXT_COOKIE, OAUTH_STATE_COOKIE, githubConfig, safeNext } from '#lib/server/auth';
 import { cloudflareEnv } from '#lib/server/platform';
 
-export const GET: RequestHandler = async ({ cookies, url }) => {
+export const GET: RequestHandler = ({ cookies, url }) => {
 	const github = githubConfig(cloudflareEnv());
 	if (!github) redirect(303, '/login?error=github_not_configured');
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { stringifyValue } from '../../src/lib/text.js';
 import {
 	buildHttpRequestInit,
 	isSuccessfulHttpStatus,
@@ -144,7 +145,7 @@ describe('validateHttpJob: expected status', () => {
 	it('rejects out-of-range, fractional and non-numeric values', () => {
 		for (const s of [99, 600, 0, -1, 200.5, 'abc', '20x', true, {}]) {
 			const v = validateHttpJob({ ...base, expectedStatus: s });
-			expect('error' in v, String(s)).toBe(true);
+			expect('error' in v, stringifyValue(s)).toBe(true);
 		}
 	});
 });

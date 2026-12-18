@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { stringifyValue } from '../../src/lib/text.js';
 import { shutdownTelemetry } from '../../src/lib/telemetry.ts';
 
 /**
@@ -15,6 +16,8 @@ import {
 	pruneOldRuns,
 	RUN_RETENTION_BATCH_SIZE
 } from '../../workers/cron/src/retention.js';
+
+const INSERT_RUNS_SQL = 'INSERT INTO runs';
 
 describe('Worker entrypoint exports only the handler', () => {
 	it('exports no named values (workerd rejects non-handler exports)', async () => {
@@ -42,9 +45,9 @@ class FakeStmt {
 		this.db.recorded.push({ sql: this.sql, binds: this.binds });
 		return { meta: { changes: this.db.onRun(this.sql) } };
 	}
-	async all<T>(): Promise<{ results: T[] }> {
+	async all(): Promise<{ results: unknown[] }> {
 		this.db.recorded.push({ sql: this.sql, binds: this.binds });
-		return { results: this.db.onAll(this.sql, this.binds) as T[] };
+		return { results: this.db.onAll(this.sql, this.binds) };
 	}
 }
 
@@ -64,7 +67,9 @@ class FakeDb {
 			if (this.failAuditInsert) throw new Error('no such table: audit_events');
 			return 1;
 		}
-		return this.runChanges.length > 1 ? (this.runChanges.shift() as number) : (this.runChanges[0] ?? 0);
+		return this.runChanges.length > 1
+			? (this.runChanges.shift() as number)
+			: (this.runChanges[0] ?? 0);
 	}
 	onAll(sql: string, _binds: unknown[]): unknown[] {
 		if (sql.includes('FROM jobs')) return this.dueJobs;
@@ -90,7 +95,7 @@ describe('parseRunRetentionDays', () => {
 		['-5', 90],
 		['7.9', 7]
 	])('parses %j -> %i', (raw, expected) => {
-		expect(parseRunRetentionDays(raw as string | undefined)).toBe(expected);
+		expect(parseRunRetentionDays(raw)).toBe(expected);
 	});
 });
 
@@ -137,9 +142,7 @@ describe('maybePruneOldRuns', () => {
 	it('only prunes on the hour', async () => {
 		const db = new FakeDb();
 		const offHour = new Date('2026-12-15T03:30:00Z');
-		await expect(
-			maybePruneOldRuns({ DB: asDb(db) } as never, offHour)
-		).resolves.toBe(0);
+		await expect(maybePruneOldRuns({ DB: asDb(db) }, offHour)).resolves.toBe(0);
 		expect(db.recorded).toHaveLength(0);
 	});
 
@@ -147,7 +150,7 @@ describe('maybePruneOldRuns', () => {
 		const db = new FakeDb();
 		db.runChanges = [2];
 		const onHour = new Date('2026-12-15T03:00:00Z');
-		await expect(maybePruneOldRuns({ DB: asDb(db) } as never, onHour)).resolves.toBe(2);
+		await expect(maybePruneOldRuns({ DB: asDb(db) }, onHour)).resolves.toBe(2);
 	});
 });
 
@@ -174,7 +177,7 @@ describe('scheduled firing (runDue via the default export)', () => {
 				waits.push(p);
 			}
 		};
-		worker.scheduled({} as never, { DB: asDb(db), ...envExtra } as never, ctx as never);
+		worker.scheduled({} as never, { DB: asDb(db), ...envExtra }, ctx as never);
 		await Promise.allSettled(waits);
 	}
 
@@ -193,7 +196,7 @@ describe('scheduled firing (runDue via the default export)', () => {
 		expect(init.body).toBe('{"a":1}');
 		expect(init.headers).toMatchObject({ 'X-Cron-Secret': 's3cret' });
 
-		const insert = db.recorded.find((r) => r.sql.includes('INSERT INTO runs'));
+		const insert = db.recorded.find((r) => r.sql.includes(INSERT_RUNS_SQL));
 		expect(insert).toBeDefined();
 		expect(insert?.binds[4]).toBe(0); // exit code
 		expect(insert?.binds[5]).toBe(200); // http_status_code
@@ -215,14 +218,14 @@ describe('scheduled firing (runDue via the default export)', () => {
 
 		await runScheduled(db, { QUARTU_ALERT_WEBHOOK_URL: 'https://hooks.example.test/alert' });
 
-		const insert = db.recorded.find((r) => r.sql.includes('INSERT INTO runs'));
+		const insert = db.recorded.find((r) => r.sql.includes(INSERT_RUNS_SQL));
 		expect(insert?.binds[4]).toBe(1);
 		expect(String(insert?.binds[7])).toContain('expected 201'); // stderr
 		const alertCall = fetchMock.mock.calls.find(([u]) =>
-			String(u).includes('hooks.example.test')
+			u.includes('hooks.example.test')
 		) as unknown as [string, RequestInit] | undefined;
 		expect(alertCall).toBeDefined();
-		const payload = String(alertCall?.[1].body ?? '');
+		const payload = stringifyValue(alertCall?.[1].body ?? '');
 		expect(payload).toContain('health-ping');
 		expect(payload).not.toContain('s3cret');
 		expect(payload).not.toContain('{"a":1}');
@@ -236,7 +239,7 @@ describe('scheduled firing (runDue via the default export)', () => {
 			vi.fn(async () => new Response('still running', { status: 200 }))
 		);
 		await runScheduled(db);
-		const insert = db.recorded.find((r) => r.sql.includes('INSERT INTO runs'));
+		const insert = db.recorded.find((r) => r.sql.includes(INSERT_RUNS_SQL));
 		expect(insert?.binds[4]).toBe(1);
 		expect(String(insert?.binds[7])).toContain('expected body to start with'); // stderr
 	});
@@ -301,23 +304,25 @@ describe('scheduled firing (runDue via the default export)', () => {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			}
 			expect(requests.length).toBe(1);
-			const payload = JSON.parse(requests[0]!) as {
+			const payload = JSON.parse(requests[0]) as {
 				resourceSpans: Array<{
 					scopeSpans: Array<{ spans: Array<{ name: string; status: { code: number } }> }>;
 				}>;
 			};
-			const spans = payload.resourceSpans.flatMap((rs) =>
-				rs.scopeSpans.flatMap((ss) => ss.spans)
-			);
+			const spans = payload.resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans));
 			const fetchSpan = spans.find((span) => span.name === 'quartu.http_job.fetch');
 			expect(fetchSpan).toBeDefined();
 			expect(fetchSpan?.status.code).toBe(1);
-			const insert = db.recorded.find((r) => r.sql.includes('INSERT INTO runs'));
+			const insert = db.recorded.find((r) => r.sql.includes(INSERT_RUNS_SQL));
 			expect(insert?.binds[4]).toBe(0);
 		} finally {
 			await shutdownTelemetry();
-			await new Promise<void>((resolve) => server.close(() => resolve()));
-			server.closeAllConnections?.();
+			await new Promise<void>((resolve) =>
+				server.close(() => {
+					resolve();
+				})
+			);
+			server.closeAllConnections();
 		}
 	});
 });

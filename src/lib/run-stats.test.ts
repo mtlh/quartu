@@ -8,22 +8,24 @@ import {
 	statsFromAggregateRow
 } from './run-stats.ts';
 
-const NOW = new Date('2026-12-15T12:00:00Z');
+const NOW_ISO = '2026-12-15T12:00:00Z';
+
+const NOW = new Date(NOW_ISO);
 const iso = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const DAY = 86_400_000;
 
 describe('runDurationMs', () => {
 	it('computes finished − started', () => {
-		assert.equal(runDurationMs('2026-12-15T12:00:00Z', '2026-12-15T12:00:01.500Z'), 1500);
-		assert.equal(runDurationMs('2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z'), 0);
+		assert.equal(runDurationMs(NOW_ISO, '2026-12-15T12:00:01.500Z'), 1500);
+		assert.equal(runDurationMs(NOW_ISO, NOW_ISO), 0);
 	});
 
 	it('returns null for missing, unparseable or negative spans', () => {
-		assert.equal(runDurationMs('2026-12-15T12:00:00Z', null), null);
-		assert.equal(runDurationMs('2026-12-15T12:00:00Z', undefined), null);
-		assert.equal(runDurationMs('nope', '2026-12-15T12:00:00Z'), null);
-		assert.equal(runDurationMs('2026-12-15T12:00:00Z', 'nope'), null);
-		assert.equal(runDurationMs('2026-12-15T12:00:01Z', '2026-12-15T12:00:00Z'), null);
+		assert.equal(runDurationMs(NOW_ISO, null), null);
+		assert.equal(runDurationMs(NOW_ISO, undefined), null);
+		assert.equal(runDurationMs('nope', NOW_ISO), null);
+		assert.equal(runDurationMs(NOW_ISO, 'nope'), null);
+		assert.equal(runDurationMs('2026-12-15T12:00:01Z', NOW_ISO), null);
 	});
 });
 

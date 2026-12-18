@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoundedCapture, MAX_CAPTURE_CHARS, executeRun, truncateOutput } from '../src/run.js';
 
+const HEAD_MARKER = 'HEAD-MARKER';
+const TAIL_MARKER = 'TAIL-MARKER';
+
 describe('truncateOutput', () => {
 	it('leaves short text alone', () => {
 		expect(truncateOutput('hello')).toBe('hello');
@@ -29,20 +32,20 @@ describe('BoundedCapture', () => {
 
 	it('caps retention at ~256KB while preserving head and tail', () => {
 		const c = new BoundedCapture();
-		c.append('HEAD-MARKER' + 'A'.repeat(200_000));
+		c.append(HEAD_MARKER + 'A'.repeat(200_000));
 		for (let i = 0; i < 10; i++) c.append('B'.repeat(50_000));
-		c.append('TAIL-MARKER');
+		c.append(TAIL_MARKER);
 		expect(c.totalSeen).toBeGreaterThan(MAX_CAPTURE_CHARS);
 		expect(c.length).toBeLessThanOrEqual(MAX_CAPTURE_CHARS);
 		expect(c.toString().length).toBeLessThanOrEqual(MAX_CAPTURE_CHARS);
 		expect(c.truncated).toBe(true);
-		expect(c.toString().startsWith('HEAD-MARKER')).toBe(true);
-		expect(c.toString().endsWith('TAIL-MARKER')).toBe(true);
+		expect(c.toString().startsWith(HEAD_MARKER)).toBe(true);
+		expect(c.toString().endsWith(TAIL_MARKER)).toBe(true);
 		// Downstream 8000-char report truncation still works on retained text.
 		const report = truncateOutput(c.toString());
 		expect(report.length).toBeLessThanOrEqual(8000);
-		expect(report.startsWith('HEAD-MARKER')).toBe(true);
-		expect(report.endsWith('TAIL-MARKER')).toBe(true);
+		expect(report.startsWith(HEAD_MARKER)).toBe(true);
+		expect(report.endsWith(TAIL_MARKER)).toBe(true);
 	});
 
 	it('handles a single huge chunk', () => {
@@ -57,9 +60,7 @@ describe('executeRun capture bound', () => {
 	// executeRun spawns the command string via a shell on every platform
 	// (cmd on Windows, /bin/sh -c on Linux/macOS), so this end-to-end
 	// capture test runs on the dev host and on POSIX alike.
-	it(
-		'bounds memory/report size for a >300KB-output job',
-		async () => {
+	it('bounds memory/report size for a >300KB-output job', async () => {
 		const script = join(tmpdir(), `quartu-run-cap-${process.pid}.js`);
 		writeFileSync(
 			script,

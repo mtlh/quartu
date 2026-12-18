@@ -8,6 +8,7 @@ bun.lockb
 # Miscellaneous
 /static/
 /worker-configuration.d.ts
-/cli/
+/cli/dist/
+/cli/node_modules/
 .pulse/
 .lh-reports/

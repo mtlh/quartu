@@ -36,6 +36,7 @@
 		"@types/node": "^26.6.12",
 		"eslint": "^10.17.0",
 		"eslint-config-prettier": "^10.2.0",
+		"eslint-plugin-sonarjs": "^4.2.3",
 		"eslint-plugin-svelte": "^3.24.1",
 		"globals": "^17.15.0",
 		"lighthouse": "^13.8.0",

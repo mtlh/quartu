@@ -15,7 +15,7 @@ import { ConfigError } from './paths.js';
 export interface ExportJob {
 	id?: string;
 	name: string;
-	target: 'local' | 'cloud' | 'http' | string;
+	target: string;
 	machineId?: string | null;
 	machineName?: string | null;
 	source?: string;
@@ -67,8 +67,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function toExportJob(raw: unknown, index: number): ExportJob {
 	if (!isRecord(raw)) throw new ConfigError(`Export job #${index + 1} is not an object.`);
-	const name = typeof raw['name'] === 'string' ? (raw['name'] as string) : '';
-	const target = typeof raw['target'] === 'string' ? (raw['target'] as string) : 'local';
+	const name = typeof raw['name'] === 'string' ? raw['name'] : '';
+	const target = typeof raw['target'] === 'string' ? raw['target'] : 'local';
 	if (!name) throw new ConfigError(`Export job #${index + 1} has no name.`);
 	// Defensive redaction: even a hand-made/hand-edited export must not leak
 	// header values — keep names, drop values entirely.
@@ -84,26 +84,36 @@ function toExportJob(raw: unknown, index: number): ExportJob {
 	const job: ExportJob = {
 		name,
 		target,
-		...(typeof raw['id'] === 'string' ? { id: raw['id'] as string } : {}),
-		...(typeof raw['machineName'] === 'string' ? { machineName: raw['machineName'] as string } : {}),
-		...(typeof raw['source'] === 'string' ? { source: raw['source'] as string } : {}),
-		...(typeof raw['timezone'] === 'string' ? { timezone: raw['timezone'] as string } : {}),
+		...(typeof raw['id'] === 'string' ? { id: raw['id'] } : {}),
+		...(typeof raw['machineName'] === 'string' ? { machineName: raw['machineName'] } : {}),
+		...(typeof raw['source'] === 'string' ? { source: raw['source'] } : {}),
+		...(typeof raw['timezone'] === 'string' ? { timezone: raw['timezone'] } : {}),
 		enabled: raw['enabled'] !== false,
 		tags: Array.isArray(raw['tags'])
 			? (raw['tags'] as unknown[]).filter((t): t is string => typeof t === 'string')
 			: [],
 		headerNames: [...headerNames]
 	};
-	for (const key of ['machineId', 'nativeId', 'cronExpr', 'lastRunAt', 'nextRunAt', 'lastStatus', 'commandFingerprint', 'url', 'expectBodyPrefix'] as const) {
+	for (const key of [
+		'machineId',
+		'nativeId',
+		'cronExpr',
+		'lastRunAt',
+		'nextRunAt',
+		'lastStatus',
+		'commandFingerprint',
+		'url',
+		'expectBodyPrefix'
+	] as const) {
 		if (typeof raw[key] === 'string' || raw[key] === null) {
-			job[key] = (raw[key] as string | null) ?? null;
+			job[key] = raw[key] ?? null;
 		}
 	}
-	if (typeof raw['timeoutMs'] === 'number') job.timeoutMs = raw['timeoutMs'] as number;
-	if (typeof raw['timeoutSeconds'] === 'number') job.timeoutSeconds = raw['timeoutSeconds'] as number;
-	if (typeof raw['method'] === 'string') job.method = raw['method'] as string;
-	if (typeof raw['expectedStatus'] === 'number') job.expectedStatus = raw['expectedStatus'] as number;
-	if (typeof raw['lastStatusCode'] === 'number') job.lastStatusCode = raw['lastStatusCode'] as number;
+	if (typeof raw['timeoutMs'] === 'number') job.timeoutMs = raw['timeoutMs'];
+	if (typeof raw['timeoutSeconds'] === 'number') job.timeoutSeconds = raw['timeoutSeconds'];
+	if (typeof raw['method'] === 'string') job.method = raw['method'];
+	if (typeof raw['expectedStatus'] === 'number') job.expectedStatus = raw['expectedStatus'];
+	if (typeof raw['lastStatusCode'] === 'number') job.lastStatusCode = raw['lastStatusCode'];
 	if (raw['bodySet'] === true) job.bodySet = true;
 	// A `body` field in a hand-edited export is dropped here (never parsed,
 	// never serialised, never sent) — bodies are re-supplied on import.
@@ -120,7 +130,10 @@ export function parseExportFile(text: string): RegistryExportFile {
 	}
 	if (!isRecord(parsed)) throw new ConfigError('Export file must be a JSON object.');
 	const version = parsed['version'];
-	if (typeof version !== 'number' || !(SUPPORTED_EXPORT_VERSIONS as readonly number[]).includes(version)) {
+	if (
+		typeof version !== 'number' ||
+		!(SUPPORTED_EXPORT_VERSIONS as readonly number[]).includes(version)
+	) {
 		throw new ConfigError(
 			`Unsupported export version: ${String(version)} (supported: ${SUPPORTED_EXPORT_VERSIONS.join(', ')}).`
 		);
@@ -132,18 +145,18 @@ export function parseExportFile(text: string): RegistryExportFile {
 		for (const m of parsed['machines'] as unknown[]) {
 			if (!isRecord(m) || typeof m['name'] !== 'string') continue;
 			machines.push({
-				id: typeof m['id'] === 'string' ? (m['id'] as string) : '',
-				name: m['name'] as string,
-				os: typeof m['os'] === 'string' ? (m['os'] as string) : '',
-				cliVersion: typeof m['cliVersion'] === 'string' ? (m['cliVersion'] as string) : '',
-				lastSeenAt: typeof m['lastSeenAt'] === 'string' ? (m['lastSeenAt'] as string) : null,
-				createdAt: typeof m['createdAt'] === 'string' ? (m['createdAt'] as string) : ''
+				id: typeof m['id'] === 'string' ? m['id'] : '',
+				name: m['name'],
+				os: typeof m['os'] === 'string' ? m['os'] : '',
+				cliVersion: typeof m['cliVersion'] === 'string' ? m['cliVersion'] : '',
+				lastSeenAt: typeof m['lastSeenAt'] === 'string' ? m['lastSeenAt'] : null,
+				createdAt: typeof m['createdAt'] === 'string' ? m['createdAt'] : ''
 			});
 		}
 	}
 	return {
 		version,
-		exportedAt: typeof parsed['exportedAt'] === 'string' ? (parsed['exportedAt'] as string) : '',
+		exportedAt: typeof parsed['exportedAt'] === 'string' ? parsed['exportedAt'] : '',
 		jobs,
 		machines
 	};
@@ -187,7 +200,8 @@ export function planImport(data: RegistryExportFile): ImportPlan {
 			skipped.push({
 				name: job.name,
 				target: job.target,
-				reason: 'local job — recreate it on its machine (quartu install + sync); commands never leave the machine'
+				reason:
+					'local job — recreate it on its machine (quartu install + sync); commands never leave the machine'
 			});
 			continue;
 		}
@@ -200,7 +214,11 @@ export function planImport(data: RegistryExportFile): ImportPlan {
 			continue;
 		}
 		if (job.target !== 'http') {
-			skipped.push({ name: job.name, target: job.target, reason: `unknown target "${job.target}"` });
+			skipped.push({
+				name: job.name,
+				target: job.target,
+				reason: `unknown target "${job.target}"`
+			});
 			continue;
 		}
 		if (!job.url || !job.cronExpr) {
@@ -241,7 +259,10 @@ export interface ImportResult {
 }
 
 /** Execute an import plan against a client, reporting created/updated/skipped honestly. */
-export async function importExport(client: ImportClient, data: RegistryExportFile): Promise<ImportResult> {
+export async function importExport(
+	client: ImportClient,
+	data: RegistryExportFile
+): Promise<ImportResult> {
 	const plan = planImport(data);
 	const created: string[] = [];
 	const updated: string[] = [];
@@ -249,7 +270,8 @@ export async function importExport(client: ImportClient, data: RegistryExportFil
 	const byName = new Map(data.jobs.map((j) => [j.name, j]));
 	for (const input of plan.httpJobs) {
 		const src = byName.get(input.name);
-		if ((src?.headerNames?.length ?? 0) > 0 || src?.bodySet === true) headerNamesOnly.push(input.name);
+		if ((src?.headerNames?.length ?? 0) > 0 || src?.bodySet === true)
+			headerNamesOnly.push(input.name);
 		const res = await client.createHttpJob(input);
 		(res.created ? created : updated).push(res.job.name);
 	}

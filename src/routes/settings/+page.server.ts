@@ -4,6 +4,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { getDb, listAuditEvents, listMachines, listTokens, createToken } from '#lib/server/db';
 import { SESSION_COOKIE, githubConfig } from '#lib/server/auth';
 import { deleteSession } from '#lib/server/sessions';
+import { stringifyValue } from '#lib/text';
 
 export const load: PageServerLoad = async () => {
 	const db = getDb();
@@ -52,8 +53,8 @@ export const actions: Actions = {
 				error: 'Database not configured — bind D1 first (see docs/quartu-plan.md).'
 			});
 		const form = await request.formData();
-		const label = String(form.get('label') ?? 'machine').slice(0, 80) || 'machine';
-		const machineIdRaw = String(form.get('machineId') ?? '');
+		const label = stringifyValue(form.get('label') ?? 'machine').slice(0, 80) || 'machine';
+		const machineIdRaw = stringifyValue(form.get('machineId') ?? '');
 		const token = await createToken(db, label, machineIdRaw ? machineIdRaw : null, {
 			kind: 'session'
 		});

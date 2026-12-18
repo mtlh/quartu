@@ -51,7 +51,7 @@ export function segmentFromQuartuRef(ref: string): string {
 /** The marker segment on a crontab line, or null when the line is foreign. */
 export function quartuMarkerSegment(line: string): string | null {
 	const m = line.replace(/\r$/, '').match(MARKER_RE);
-	return m ? (m[1] as string) : null;
+	return m ? m[1] : null;
 }
 
 export function isQuartuCrontabLine(line: string): boolean {
@@ -212,22 +212,28 @@ function parseManagedLine(rawLine: string): ParsedManagedLine | null {
 	if (macro) {
 		// Registry aliases (@daily etc.) are valid cronExprs in the extended
 		// dialect; @reboot and unknown macros stay non-cron, schedule verbatim.
-		const alias = `@${(macro[1] as string).toLowerCase()}`;
+		const alias = `@${macro[1].toLowerCase()}`;
 		return {
 			segment,
 			enabled,
 			cronExpr: isValidCron(alias) ? alias : null,
 			nativeSchedule: `@${macro[1]}`,
-			command: (macro[2] ?? '').trim()
+			command: macro[2].trim()
 		};
 	}
 	const fields = withoutMarker.match(/^(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*)$/);
 	if (!fields) {
 		// Malformed managed line: keep it visible verbatim rather than dropping the opt-in entry.
-		return { segment, enabled, cronExpr: null, nativeSchedule: withoutMarker, command: withoutMarker };
+		return {
+			segment,
+			enabled,
+			cronExpr: null,
+			nativeSchedule: withoutMarker,
+			command: withoutMarker
+		};
 	}
-	const schedule = (fields[1] as string).trim();
-	const command = (fields[2] as string).trim();
+	const schedule = fields[1].trim();
+	const command = fields[2].trim();
 	return {
 		segment,
 		enabled,
@@ -244,10 +250,7 @@ function parseManagedLine(rawLine: string): ParsedManagedLine | null {
  * stays local in the returned jobs; use `toSyncJob` for the
  * metadata-only (fingerprint) wire shape, exactly like Windows scan.
  */
-export function parseQuartuCrontab(
-	text: string,
-	opts: { timezone?: string } = {}
-): ScannedJob[] {
+export function parseQuartuCrontab(text: string, opts: { timezone?: string } = {}): ScannedJob[] {
 	const timezone = opts.timezone ?? localTimeZone();
 	const jobs: ScannedJob[] = [];
 	for (const line of splitLines(text)) {
