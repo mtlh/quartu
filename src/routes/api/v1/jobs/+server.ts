@@ -1,7 +1,7 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { getDb, listJobs, verifyToken } from '#lib/server/db';
+import { jsonResponse } from '#lib/server/json';
 
 const ALLOWED_TARGETS = new Set(['local', 'cloud', 'http']);
 
@@ -12,17 +12,21 @@ const ALLOWED_TARGETS = new Set(['local', 'cloud', 'http']);
  */
 export const GET: RequestHandler = async ({ request, url }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
-	if (!(await verifyToken(db, token))) return json({ error: 'invalid token' }, { status: 401 });
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
+	if (!(await verifyToken(db, token)))
+		return jsonResponse({ error: 'invalid token' }, { status: 401 });
 
 	const targets = (url.searchParams.get('targets') ?? '')
 		.split(',')
 		.map((t) => t.trim())
 		.filter(Boolean);
 	if (targets.some((t) => !ALLOWED_TARGETS.has(t))) {
-		return json({ error: 'targets must be a comma list of local|cloud|http' }, { status: 400 });
+		return jsonResponse(
+			{ error: 'targets must be a comma list of local|cloud|http' },
+			{ status: 400 }
+		);
 	}
 	const enabledRaw = url.searchParams.get('enabled');
 	const enabled = enabledRaw === 'true' ? true : enabledRaw === 'false' ? false : undefined;
@@ -31,5 +35,5 @@ export const GET: RequestHandler = async ({ request, url }) => {
 		search: url.searchParams.get('q') ?? undefined,
 		enabled
 	});
-	return json({ jobs });
+	return jsonResponse({ jobs });
 };

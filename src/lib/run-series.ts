@@ -126,7 +126,7 @@ export function scopeSeriesBucketsToData(buckets: RunSeriesBucket[]): RunSeriesB
 	const first = buckets.findIndex((b) => b.runCount > 0);
 	if (first < 0) return [];
 	let last = buckets.length - 1;
-	while (last > first && buckets[last]!.runCount === 0) last--;
+	while (last > first && buckets[last].runCount === 0) last--;
 	return buckets.slice(first, last + 1);
 }
 
@@ -152,10 +152,10 @@ export function computeRunSeries(
 		if (!b) continue;
 		b.runCount++;
 		if (r.exitCode === 0) b.successCount++;
-		else if (r.exitCode !== null && r.exitCode !== undefined) b.failureCount++;
+		else if (r.exitCode !== null) b.failureCount++;
 		const duration =
 			r.durationMs ?? (r.finishedAt ? new Date(r.finishedAt).getTime() - started.getTime() : null);
-		if (duration !== null && duration !== undefined && Number.isFinite(duration) && duration >= 0) {
+		if (duration !== null && Number.isFinite(duration) && duration >= 0) {
 			durationSum.set(key, (durationSum.get(key) ?? 0) + duration);
 			durationCount.set(key, (durationCount.get(key) ?? 0) + 1);
 			b.maxDurationMs = Math.max(b.maxDurationMs ?? 0, Math.round(duration));
@@ -193,10 +193,10 @@ export function seriesFromAggregateRows(
 		const key = new Date(row.bucket).toISOString();
 		const b = byKey.get(key);
 		if (!b) continue;
-		b.runCount = Number(row.run_count ?? 0) || 0;
-		b.successCount = Number(row.success_count ?? 0) || 0;
-		b.failureCount = Number(row.failure_count ?? 0) || 0;
-		const exited = Number(row.exited_count ?? b.successCount + b.failureCount) || 0;
+		b.runCount = (row.run_count ?? 0) || 0;
+		b.successCount = (row.success_count ?? 0) || 0;
+		b.failureCount = (row.failure_count ?? 0) || 0;
+		const exited = (row.exited_count ?? b.successCount + b.failureCount) || 0;
 		b.successRate = exited > 0 ? b.successCount / exited : null;
 		b.avgDurationMs =
 			typeof row.avg_duration_ms === 'number' && Number.isFinite(row.avg_duration_ms)

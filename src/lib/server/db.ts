@@ -1,4 +1,5 @@
 import { nextRun } from '#lib/cron';
+import { stringifyValue } from '#lib/text';
 import { demoJobs, demoMachines, demoRuns } from '#lib/demo';
 import {
 	HTTP_TIMEOUT_DEFAULT_MS,
@@ -46,6 +47,9 @@ export { computeRunSeries } from '#lib/run-series';
 export type { RunSeries, RunSeriesBucket, RunSeriesOptions } from '#lib/run-series';
 import { hashToken, shouldTouchTokenLastUsed } from './auth';
 import { withSpan } from '#lib/telemetry';
+
+const DELETE_RUNS_SQL = 'DELETE FROM runs WHERE job_id = ?';
+const DELETE_JOB_SQL = 'DELETE FROM jobs WHERE id = ?';
 
 export type Db = D1Database | undefined;
 
@@ -138,7 +142,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 	return {
 		id: r.id,
 		name: r.name,
-		target: (r.target as Job['target']) ?? 'local',
+		target: (r.target as Job['target'] | null | undefined) ?? 'local',
 		machineId: r.machine_id,
 		machineName: r.machine_name,
 		source: r.source,
@@ -194,18 +198,18 @@ function cutoffIso(days: number): string {
 }
 
 function rowToRun(r: Record<string, unknown>): Run {
-	const startedAt = String(r['started_at']);
+	const startedAt = stringifyValue(r['started_at']);
 	const finishedAt = (r['finished_at'] as string | null) ?? null;
 	return {
-		id: String(r['id']),
-		jobId: String(r['job_id']),
-		jobName: String(r['job_name'] ?? ''),
+		id: stringifyValue(r['id']),
+		jobId: stringifyValue(r['job_id']),
+		jobName: stringifyValue(r['job_name'] ?? ''),
 		startedAt,
 		finishedAt,
 		exitCode: (r['exit_code'] as number | null) ?? null,
-		trigger: String(r['trigger'] ?? 'scheduled'),
-		stdout: String(r['stdout_truncated'] ?? ''),
-		stderr: String(r['stderr_truncated'] ?? ''),
+		trigger: stringifyValue(r['trigger'] ?? 'scheduled'),
+		stdout: stringifyValue(r['stdout_truncated'] ?? ''),
+		stderr: stringifyValue(r['stderr_truncated'] ?? ''),
 		durationMs: runDurationMs(startedAt, finishedAt),
 		httpStatusCode: httpStatusCodeFromRun({
 			httpStatusCode: r['http_status_code'],
@@ -238,7 +242,7 @@ export async function getRunStats(
 		const row = await db
 			.prepare(`SELECT ${STATS_AGGREGATE} FROM runs${where}`)
 			.bind(...binds)
-			.first<Record<string, unknown>>();
+			.first();
 		return statsFromAggregateRow(row, days);
 	});
 }
@@ -254,10 +258,10 @@ export async function listJobRunStats(
 		const res = await db
 			.prepare(`SELECT job_id, ${STATS_AGGREGATE} FROM runs WHERE started_at >= ? GROUP BY job_id`)
 			.bind(cutoff)
-			.all<Record<string, unknown>>();
+			.all();
 		const out: Record<string, RunStats> = {};
-		for (const row of res.results ?? [])
-			out[String(row['job_id'])] = statsFromAggregateRow(row, windowDays);
+		for (const row of res.results)
+			out[stringifyValue(row['job_id'])] = statsFromAggregateRow(row, windowDays);
 		return out;
 	});
 }
@@ -286,9 +290,9 @@ export async function getRunSeries(
 				`SELECT ${bucketExpr} AS bucket, ${STATS_AGGREGATE} FROM runs ${where} GROUP BY bucket ORDER BY bucket ASC`
 			)
 			.bind(...binds)
-			.all<Record<string, unknown>>();
-		const rows: RunSeriesAggregateRow[] = (res.results ?? []).map((r) => ({
-			bucket: String(r['bucket'] ?? ''),
+			.all();
+		const rows: RunSeriesAggregateRow[] = res.results.map((r) => ({
+			bucket: stringifyValue(r['bucket'] ?? ''),
 			run_count: (r['run_count'] as number | null) ?? null,
 			success_count: (r['success_count'] as number | null) ?? null,
 			failure_count: (r['failure_count'] as number | null) ?? null,
@@ -362,16 +366,16 @@ export async function listAuditEvents(db: D1Database, limit = 50): Promise<Audit
 		const res = await db
 			.prepare('SELECT * FROM audit_events ORDER BY created_at DESC, id DESC LIMIT ?')
 			.bind(capped)
-			.all<Record<string, unknown>>();
-		return (res.results ?? []).map((r) => ({
-			id: String(r['id']),
-			actorKind: ((r['actor_kind'] as string) ?? 'system') as AuditActorKind,
+			.all();
+		return res.results.map((r) => ({
+			id: stringifyValue(r['id']),
+			actorKind: ((r['actor_kind'] as string | null | undefined) ?? 'system') as AuditActorKind,
 			actorRef: (r['actor_ref'] as string | null) ?? null,
-			action: String(r['action'] ?? ''),
-			targetType: String(r['target_type'] ?? ''),
+			action: stringifyValue(r['action'] ?? ''),
+			targetType: stringifyValue(r['target_type'] ?? ''),
 			targetId: (r['target_id'] as string | null) ?? null,
-			summary: String(r['summary'] ?? ''),
-			createdAt: String(r['created_at'] ?? '')
+			summary: stringifyValue(r['summary'] ?? ''),
+			createdAt: stringifyValue(r['created_at'] ?? '')
 		}));
 	});
 }
@@ -399,12 +403,12 @@ function online(lastSeenAt: string | null): boolean {
 function rowToMachine(m: Record<string, unknown>): Machine {
 	const lastSeenAt = (m['last_seen_at'] as string | null) ?? null;
 	return {
-		id: String(m['id']),
-		name: String(m['name']),
-		os: String(m['os'] ?? ''),
-		cliVersion: String(m['cli_version'] ?? ''),
+		id: stringifyValue(m['id']),
+		name: stringifyValue(m['name']),
+		os: stringifyValue(m['os'] ?? ''),
+		cliVersion: stringifyValue(m['cli_version'] ?? ''),
 		lastSeenAt,
-		createdAt: String(m['created_at'] ?? ''),
+		createdAt: stringifyValue(m['created_at'] ?? ''),
 		online: online(lastSeenAt)
 	};
 }
@@ -436,7 +440,7 @@ export async function loadDashboard(
 					// Stats are independent reads too; a no-runs DB yields zeroes
 					// via the aggregate fallbacks rather than failing the page.
 					getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS)),
-					listJobRunStats(db).catch(() => ({}) as Record<string, RunStats>),
+					listJobRunStats(db).catch(() => ({})),
 					getRunSeries(db, { jobId }).catch(() => emptyRunSeries())
 				])
 		)) as [Job[], Run[], Machine[], RunStats, Record<string, RunStats>, RunSeries];
@@ -455,7 +459,7 @@ function demoData(target?: string, jobId?: string): DashboardData {
 	);
 	const jobStats: Record<string, RunStats> = {};
 	for (const r of demoRuns) {
-		if (!jobStats[r.jobId])
+		if (!Object.hasOwn(jobStats, r.jobId))
 			jobStats[r.jobId] = computeRunStats(demoRuns.filter((x) => x.jobId === r.jobId));
 	}
 	return {
@@ -584,7 +588,7 @@ async function listJobsRaw(db: D1Database, targets?: string[]): Promise<Job[]> {
 					.bind(...targets)
 					.all<JobRow>()
 			: await db.prepare(`${JOB_SELECT} ORDER BY j.enabled DESC, j.name`).all<JobRow>();
-		return (res.results ?? []).map((r) => rowToJob(r));
+		return res.results.map((r) => rowToJob(r));
 	});
 }
 
@@ -607,17 +611,15 @@ export async function listRuns(
 				 ${opts.jobId ? 'WHERE r.job_id = ?' : ''} ORDER BY r.started_at DESC LIMIT ?`
 			)
 			.bind(...(opts.jobId ? [opts.jobId, limit] : [limit]))
-			.all<Record<string, unknown>>();
-		return (res.results ?? []).map(rowToRun);
+			.all();
+		return res.results.map(rowToRun);
 	});
 }
 
 export async function listMachines(db: D1Database): Promise<Machine[]> {
 	return withDbSpan('list_machines', async () => {
-		const machRes = await db
-			.prepare('SELECT * FROM machines ORDER BY name')
-			.all<Record<string, unknown>>();
-		return (machRes.results ?? []).map(rowToMachine);
+		const machRes = await db.prepare('SELECT * FROM machines ORDER BY name').all();
+		return machRes.results.map(rowToMachine);
 	});
 }
 
@@ -892,8 +894,8 @@ export async function deleteJob(
 	return withDbSpan('delete_job', async () => {
 		const job = await getJob(db, id);
 		if (!job) return false;
-		await db.prepare('DELETE FROM runs WHERE job_id = ?').bind(id).run();
-		await db.prepare('DELETE FROM jobs WHERE id = ?').bind(id).run();
+		await db.prepare(DELETE_RUNS_SQL).bind(id).run();
+		await db.prepare(DELETE_JOB_SQL).bind(id).run();
 		await recordAudit(
 			db,
 			actor,
@@ -983,12 +985,12 @@ export async function listTokens(db: Db): Promise<TokenInfo[]> {
 				.prepare(
 					'SELECT id, label, machine_id, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC'
 				)
-				.all<Record<string, unknown>>();
-			return (res.results ?? []).map((r) => ({
-				id: String(r['id']),
-				label: String(r['label'] ?? ''),
+				.all();
+			return res.results.map((r) => ({
+				id: stringifyValue(r['id']),
+				label: stringifyValue(r['label'] ?? ''),
 				machineId: (r['machine_id'] as string | null) ?? null,
-				createdAt: String(r['created_at'] ?? ''),
+				createdAt: stringifyValue(r['created_at'] ?? ''),
 				lastUsedAt: (r['last_used_at'] as string | null) ?? null
 			}));
 		} catch (err) {
@@ -1130,6 +1132,7 @@ export function resolveCommandFingerprint(job: SyncJobInput): string | null {
 	const fp =
 		typeof job.commandFingerprint === 'string' ? job.commandFingerprint.trim().toLowerCase() : '';
 	if (fp && /^[0-9a-f]{64}$/.test(fp)) return fp;
+	// eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy plaintext command is hashed and discarded
 	if (typeof job.command === 'string' && job.command.length > 0) return hashToken(job.command);
 	return null;
 }
@@ -1179,7 +1182,7 @@ export async function syncJobs(
 		}>();
 	const existingByKey = new Map<string, string>();
 	const existingRowByKey = new Map<string, NonNullable<typeof existingRes.results>[number]>();
-	for (const row of existingRes.results ?? []) {
+	for (const row of existingRes.results) {
 		existingByKey.set(`${row.source}\0${row.native_id}`, row.id);
 		existingRowByKey.set(`${row.source}\0${row.native_id}`, row);
 	}
@@ -1269,15 +1272,19 @@ export async function syncJobs(
 	const keepBySource = new Map<string, Set<string>>();
 	for (const job of uniqueJobs) {
 		const source = job.source ?? 'imported';
-		if (!keepBySource.has(source)) keepBySource.set(source, new Set());
-		keepBySource.get(source)!.add(job.nativeId);
+		let keep = keepBySource.get(source);
+		if (!keep) {
+			keep = new Set<string>();
+			keepBySource.set(source, keep);
+		}
+		keep.add(job.nativeId);
 	}
 	let prunedCount = 0;
-	for (const row of existingRes.results ?? []) {
+	for (const row of existingRes.results) {
 		if (!keepBySource.get(row.source)?.has(row.native_id)) {
 			prunedCount++;
-			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
-			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
+			statements.push(db.prepare(DELETE_RUNS_SQL).bind(row.id));
+			statements.push(db.prepare(DELETE_JOB_SQL).bind(row.id));
 		}
 	}
 	if (statements.length > 0) await db.batch(statements);
@@ -1326,7 +1333,7 @@ export async function syncCloudJobs(
 		}>();
 	const existingByNativeId = new Map<string, string>();
 	const existingRowByNativeId = new Map<string, NonNullable<typeof res.results>[number]>();
-	for (const row of res.results ?? []) {
+	for (const row of res.results) {
 		existingByNativeId.set(row.native_id, row.id);
 		existingRowByNativeId.set(row.native_id, row);
 	}
@@ -1388,11 +1395,11 @@ export async function syncCloudJobs(
 	}
 	const keep = new Set(uniqueJobs.map((j) => j.nativeId));
 	let prunedCount = 0;
-	for (const row of res.results ?? []) {
+	for (const row of res.results) {
 		if (!keep.has(row.native_id)) {
 			prunedCount++;
-			statements.push(db.prepare('DELETE FROM runs WHERE job_id = ?').bind(row.id));
-			statements.push(db.prepare('DELETE FROM jobs WHERE id = ?').bind(row.id));
+			statements.push(db.prepare(DELETE_RUNS_SQL).bind(row.id));
+			statements.push(db.prepare(DELETE_JOB_SQL).bind(row.id));
 		}
 	}
 	if (statements.length > 0) await db.batch(statements);

@@ -1,8 +1,8 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { createHttpJob, getDb, validateHttpJob, verifyToken } from '#lib/server/db';
 import { withSpan } from '#lib/telemetry';
+import { jsonResponse } from '#lib/server/json';
 
 interface Body {
 	name?: string;
@@ -36,14 +36,14 @@ interface Body {
  */
 export const POST: RequestHandler = async ({ request }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
 	const verified = await verifyToken(db, token);
-	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
+	if (!verified) return jsonResponse({ error: 'invalid token' }, { status: 401 });
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
+	if (!body) return jsonResponse({ error: 'JSON body required' }, { status: 400 });
 	const input = {
 		name: body.name ?? '',
 		url: body.url ?? '',
@@ -58,10 +58,10 @@ export const POST: RequestHandler = async ({ request }) => {
 		expectedStatus: body.expectedStatus ?? body.expectStatus
 	};
 	const v = validateHttpJob(input);
-	if ('error' in v) return json({ error: v.error }, { status: 400 });
+	if ('error' in v) return jsonResponse({ error: v.error }, { status: 400 });
 	// Idempotent upsert-by-name (scripted setup re-runs must not duplicate):
 	// same name updates in place unless ifNotExists asks to leave it alone.
-	const { job, created } = (await withSpan(
+	const { job, created } = await withSpan<Awaited<ReturnType<typeof createHttpJob>>>(
 		'quartu.http_job.upsert',
 		{
 			'quartu.component': 'api',
@@ -84,6 +84,6 @@ export const POST: RequestHandler = async ({ request }) => {
 				},
 				{ kind: 'machine', ref: verified.machineId ?? verified.tokenId }
 			)
-	)) as Awaited<ReturnType<typeof createHttpJob>>;
-	return json({ job, created }, { status: created ? 201 : 200 });
+	);
+	return jsonResponse({ job, created }, { status: created ? 201 : 200 });
 };

@@ -117,15 +117,22 @@ describe('jobsFromWranglerConfig', () => {
 			}
 		]);
 		const tomlJobs = jobsFromWranglerConfig('workers/x/wrangler.toml', TOML_WITH_CRONS);
-		expect(tomlJobs.map((j) => j.nativeId)).toEqual(['toml-worker:0 0 * * *', 'toml-worker:30 4 * * 1']);
+		expect(tomlJobs.map((j) => j.nativeId)).toEqual([
+			'toml-worker:0 0 * * *',
+			'toml-worker:30 4 * * 1'
+		]);
 	});
 
 	it('returns zero jobs for a config with no triggers', () => {
 		expect(
 			jobsFromWranglerConfig('w/wrangler.jsonc', '{ "name": "quiet", "main": "a.ts" }')
 		).toEqual([]);
-		expect(jobsFromWranglerConfig('w/wrangler.toml', 'name = "quiet"\nmain = "a.ts"\n')).toEqual([]);
-		expect(jobsFromWranglerConfig('w/wrangler.json', '{ "triggers": { "crons": [] } }')).toEqual([]);
+		expect(jobsFromWranglerConfig('w/wrangler.toml', 'name = "quiet"\nmain = "a.ts"\n')).toEqual(
+			[]
+		);
+		expect(jobsFromWranglerConfig('w/wrangler.json', '{ "triggers": { "crons": [] } }')).toEqual(
+			[]
+		);
 	});
 
 	it('dedupes duplicate cron strings within one config', () => {
@@ -140,9 +147,15 @@ describe('jobsFromWranglerConfig', () => {
 describe('collectCloudflareJobs (filesystem)', () => {
 	it('finds wrangler configs recursively and skips node_modules', () => {
 		const root = mkdtempSync(join(tmpdir(), 'quartu-cf-test-'));
-		writeFileSync(join(root, 'wrangler.toml'), 'name = "root-worker"\n[triggers]\ncrons = ["0 0 * * *"]\n');
+		writeFileSync(
+			join(root, 'wrangler.toml'),
+			'name = "root-worker"\n[triggers]\ncrons = ["0 0 * * *"]\n'
+		);
 		mkdirSync(join(root, 'nested'), { recursive: true });
-		writeFileSync(join(root, 'nested', 'wrangler.jsonc'), '{ "name": "nested", "triggers": { "crons": ["15 * * * *"] } }');
+		writeFileSync(
+			join(root, 'nested', 'wrangler.jsonc'),
+			'{ "name": "nested", "triggers": { "crons": ["15 * * * *"] } }'
+		);
 		mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true });
 		writeFileSync(
 			join(root, 'node_modules', 'pkg', 'wrangler.toml'),

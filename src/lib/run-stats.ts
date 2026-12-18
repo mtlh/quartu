@@ -53,7 +53,7 @@ export function computeRunStats(
 		if (Number.isNaN(started) || started < cutoff) continue;
 		stats.runCount++;
 		if (r.exitCode === 0) stats.successCount++;
-		else if (r.exitCode !== null && r.exitCode !== undefined) stats.failureCount++;
+		else if (r.exitCode !== null) stats.failureCount++;
 		const duration = r.durationMs ?? runDurationMs(r.startedAt, r.finishedAt);
 		if (duration !== null) {
 			durationSum += duration;

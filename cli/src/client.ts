@@ -65,9 +65,7 @@ export function parseHttpMethodFlag(raw: string | undefined): HttpMethod | undef
 	if (raw === undefined) return undefined;
 	const result = validateHttpMethod(raw);
 	if ('error' in result || !raw.trim()) {
-		throw new ConfigError(
-			`Invalid --method "${raw}" (expected one of ${HTTP_METHODS.join(', ')})`
-		);
+		throw new ConfigError(`Invalid --method "${raw}" (expected one of ${HTTP_METHODS.join(', ')})`);
 	}
 	return result.method;
 }
@@ -280,9 +278,7 @@ export function sparkline(
 	opts: { min?: number; max?: number } = {}
 ): string {
 	const blocks = '▁▂▃▄▅▆▇█';
-	const present = values.filter(
-		(v): v is number => typeof v === 'number' && Number.isFinite(v)
-	);
+	const present = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
 	const min = opts.min ?? (present.length > 0 ? Math.min(...present) : 0);
 	const max = opts.max ?? (present.length > 0 ? Math.max(...present) : 1);
 	const span = max - min;
@@ -401,7 +397,9 @@ export class QuartuClient {
 
 	private async request<T>(path: string, init?: RequestInit): Promise<T> {
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+		const timer = setTimeout(() => {
+			controller.abort();
+		}, this.timeoutMs);
 		let res: Response;
 		// Mutating requests must carry a JSON content type even with no body
 		// (bodiless DELETE): SvelteKit's CSRF check rejects cross-site
@@ -412,12 +410,14 @@ export class QuartuClient {
 			res = await this.fetchFn(`${this.serverUrl}${path}`, {
 				...init,
 				signal: controller.signal,
-				headers: {
-					Authorization: `Bearer ${this.token}`,
-					Accept: 'application/json',
-					...(init?.body || mutating ? { 'Content-Type': 'application/json' } : {}),
-					...(init?.headers ?? {})
-				}
+				headers: Object.assign(
+					{
+						Authorization: `Bearer ${this.token}`,
+						Accept: 'application/json',
+						...(init?.body || mutating ? { 'Content-Type': 'application/json' } : {})
+					},
+					init?.headers
+				)
 			});
 		} catch (e) {
 			if (e instanceof Error && e.name === 'AbortError') {
@@ -525,9 +525,12 @@ export class QuartuClient {
 	}
 
 	deleteJob(id: string): Promise<{ ok: boolean; deleted: string }> {
-		return this.request<{ ok: boolean; deleted: string }>(`/api/v1/jobs/${encodeURIComponent(id)}`, {
-			method: 'DELETE'
-		});
+		return this.request<{ ok: boolean; deleted: string }>(
+			`/api/v1/jobs/${encodeURIComponent(id)}`,
+			{
+				method: 'DELETE'
+			}
+		);
 	}
 
 	getStats(
@@ -546,7 +549,9 @@ export class QuartuClient {
 		params: { jobId?: string; days?: number; bucket?: 'hour' | 'day' } = {}
 	): Promise<RegistryRunSeries> {
 		const res = await this.getStats(params);
-		return res.series ?? { bucket: params.bucket ?? 'day', windowDays: res.windowDays, buckets: [] };
+		return (
+			res.series ?? { bucket: params.bucket ?? 'day', windowDays: res.windowDays, buckets: [] }
+		);
 	}
 
 	exportRegistry(): Promise<RegistryExport> {

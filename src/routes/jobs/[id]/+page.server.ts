@@ -2,6 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb, loadJobPage, setJobEnabled } from '#lib/server/db';
 import { nextRuns } from '#lib/cron';
+import { stringifyValue } from '#lib/text';
 
 export const load: PageServerLoad = async ({ params }) => {
 	const data = await loadJobPage(getDb(), params.id);
@@ -21,9 +22,9 @@ export const load: PageServerLoad = async ({ params }) => {
 export const actions: Actions = {
 	toggle: async ({ request, params }) => {
 		const form = await request.formData();
-		const enabled = String(form.get('enabled')) === 'true';
+		const enabled = stringifyValue(form.get('enabled')) === 'true';
 		await setJobEnabled(getDb(), params.id, enabled, { kind: 'session' });
 		return { success: true };
 	},
-	noop: async () => fail(400, { error: 'noop' })
+	noop: () => fail(400, { error: 'noop' })
 };

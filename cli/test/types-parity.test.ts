@@ -9,11 +9,7 @@ import type { RegistryJob, RegistryMachine, RegistryRun, RegistryRunStats } from
  * sets stay identical. Adding/renaming a field server-side without the CLI
  * mirror fails typecheck instead of drifting silently at runtime.
  */
-type SameKeys<A, B> = keyof A extends keyof B
-	? keyof B extends keyof A
-		? true
-		: never
-	: never;
+type SameKeys<A, B> = keyof A extends keyof B ? (keyof B extends keyof A ? true : never) : never;
 
 const jobKeysMatch: SameKeys<Job, RegistryJob> = true;
 const machineKeysMatch: SameKeys<Machine, RegistryMachine> = true;
@@ -22,6 +18,9 @@ const runStatsKeysMatch: SameKeys<RunStats, RegistryRunStats> = true;
 
 describe('wire-shape key parity (compile-time assertions above)', () => {
 	it('key sets match', () => {
-		expect(jobKeysMatch && machineKeysMatch && runKeysMatch && runStatsKeysMatch).toBe(true);
+		expect(jobKeysMatch).toBe(true);
+		expect(machineKeysMatch).toBe(true);
+		expect(runKeysMatch).toBe(true);
+		expect(runStatsKeysMatch).toBe(true);
 	});
 });

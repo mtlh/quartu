@@ -49,6 +49,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
+const BENCH_NOPE = 'bench-nope';
+
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(repoRoot, 'cli', 'dist', 'cli.js');
 const distDir = path.join(repoRoot, 'cli', 'dist');
@@ -163,11 +165,11 @@ const errorCases = [
 	{ metric: 'syncDryRunNoConfigMs', args: ['sync', '--dry-run', '--json'], expectStatus: 2 },
 	{ metric: 'machinesNoConfigMs', args: ['machines', '--json'], expectStatus: 2 },
 	{ metric: 'runsNoConfigMs', args: ['runs', '--json'], expectStatus: 2 },
-	{ metric: 'showNotFoundMs', args: ['show', 'bench-nope', '--json'], expectStatus: 2 },
-	{ metric: 'runNotFoundMs', args: ['run', 'bench-nope', '--json'], expectStatus: 2 },
+	{ metric: 'showNotFoundMs', args: ['show', BENCH_NOPE, '--json'], expectStatus: 2 },
+	{ metric: 'runNotFoundMs', args: ['run', BENCH_NOPE, '--json'], expectStatus: 2 },
 	{
 		metric: 'installDryRunNotFoundMs',
-		args: ['install', 'bench-nope', '--dry-run', '--json'],
+		args: ['install', BENCH_NOPE, '--dry-run', '--json'],
 		expectStatus: 2
 	},
 	{ metric: 'addMissingOptsMs', args: ['add', '--json'], expectStatus: 1 },

@@ -81,7 +81,7 @@ export function shouldTouchTokenLastUsed(
 export function bearerToken(request: Request): string | null {
 	const h = request.headers.get('authorization') ?? '';
 	const [scheme, ...rest] = h.split(' ');
-	if (scheme?.toLowerCase() !== 'bearer') return null;
+	if (scheme.toLowerCase() !== 'bearer') return null;
 	const token = rest.join(' ').trim();
 	return token ? token : null;
 }

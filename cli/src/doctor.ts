@@ -13,6 +13,9 @@ import {
 import { tryLoadState } from './state.js';
 import type { CommandRunner } from './posix.js';
 
+const MACHINE_CONFIG_CHECK = 'Machine config';
+const SERVER_CHECK = 'Server /api/v1/me';
+
 const execFileAsync = promisify(execFile);
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail';
@@ -71,13 +74,13 @@ export async function runDoctor(
 	try {
 		config = loadMachineConfig(opts.configPath);
 		checks.push({
-			name: 'Machine config',
+			name: MACHINE_CONFIG_CHECK,
 			status: 'pass',
 			detail: `${config.machineName} @ ${config.serverUrl}`
 		});
 	} catch (e) {
 		checks.push({
-			name: 'Machine config',
+			name: MACHINE_CONFIG_CHECK,
 			status: 'fail',
 			detail: e instanceof Error ? e.message : String(e)
 		});
@@ -127,13 +130,13 @@ export async function runDoctor(
 
 	const serverCheck = async (): Promise<DoctorCheck> => {
 		if (!config) {
-			return { name: 'Server /api/v1/me', status: 'fail', detail: 'skipped — no valid config' };
+			return { name: SERVER_CHECK, status: 'fail', detail: 'skipped — no valid config' };
 		}
 		const client = new QuartuClient({ serverUrl: config.serverUrl, token: config.token });
 		try {
 			const me = await client.me();
 			return {
-				name: 'Server /api/v1/me',
+				name: SERVER_CHECK,
 				status: 'pass',
 				detail: me.machine
 					? `token for machine "${me.machine.name}"`
@@ -146,7 +149,7 @@ export async function runDoctor(
 					: e instanceof Error
 						? e.message
 						: String(e);
-			return { name: 'Server /api/v1/me', status: 'fail', detail: msg };
+			return { name: SERVER_CHECK, status: 'fail', detail: msg };
 		}
 	};
 
@@ -181,7 +184,7 @@ export async function runDoctor(
 
 /** Exit code: 2 on config failure, 1 on other failures (incl. server), 0 ok. */
 export function doctorExitCode(result: DoctorResult): number {
-	const configCheck = result.checks.find((c) => c.name === 'Machine config');
+	const configCheck = result.checks.find((c) => c.name === MACHINE_CONFIG_CHECK);
 	if (configCheck?.status === 'fail') return 2;
 	if (result.checks.some((c) => c.status === 'fail')) return 1;
 	return 0;

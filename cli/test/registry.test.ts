@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringifyValue } from '../../src/lib/text.js';
 import {
 	parseExpectStatusFlag,
 	parseHeaderFlags,
@@ -14,14 +15,13 @@ import {
 import { isValidCron, isValidTimeZone } from '../src/cron.js';
 import { parseProjectConfig, removeProjectJob, upsertProjectJob } from '../src/config.js';
 
+const EVERY_15_MIN = '*/15 * * * *';
+const SERVER_URL = 'https://q.example.com';
+
 function fakeFetch(capture: { url: string; init?: RequestInit }[], body: unknown) {
 	return vi.fn(async (url: string, init?: RequestInit) => {
 		capture.push({ url, init });
-		return {
-			ok: true,
-			status: 200,
-			text: async () => JSON.stringify(body)
-		} as Response;
+		return new Response(JSON.stringify(body), { status: 200 });
 	});
 }
 
@@ -33,7 +33,7 @@ const job = {
 	machineName: null,
 	source: 'manual',
 	nativeId: null,
-	cronExpr: '*/15 * * * *',
+	cronExpr: EVERY_15_MIN,
 	timezone: 'UTC',
 	command: '',
 	commandFingerprint: null,
@@ -64,7 +64,11 @@ describe('registry client (web parity)', () => {
 			token: 'qt_x',
 			fetchFn: fakeFetch(calls, { jobs: [job] }) as unknown as typeof fetch
 		});
-		const res = await client.listJobs({ targets: ['cloud', 'http'], search: 'pi ng', enabled: true });
+		const res = await client.listJobs({
+			targets: ['cloud', 'http'],
+			search: 'pi ng',
+			enabled: true
+		});
 		expect(res.jobs[0]?.name).toBe('ping');
 		expect(calls[0]?.url).toBe(
 			'https://q.example.com/api/v1/jobs?targets=cloud%2Chttp&q=pi+ng&enabled=true'
@@ -75,14 +79,19 @@ describe('registry client (web parity)', () => {
 	it('createHttpJob / patchJob / deleteJob hit the registry endpoints', async () => {
 		const calls: { url: string; init?: RequestInit }[] = [];
 		const client = new QuartuClient({
-			serverUrl: 'https://q.example.com',
+			serverUrl: SERVER_URL,
 			token: 'qt_x',
-			fetchFn: fakeFetch(calls, { job, created: true, ok: true, deleted: 'j1' }) as unknown as typeof fetch
+			fetchFn: fakeFetch(calls, {
+				job,
+				created: true,
+				ok: true,
+				deleted: 'j1'
+			}) as unknown as typeof fetch
 		});
 		const created = await client.createHttpJob({
 			name: 'ping',
 			url: 'https://example.com/healthz',
-			cronExpr: '*/15 * * * *',
+			cronExpr: EVERY_15_MIN,
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
 			expectBodyPrefix: 'ok',
@@ -94,7 +103,7 @@ describe('registry client (web parity)', () => {
 		expect(created.created).toBe(true);
 		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/http/jobs');
 		expect(calls[0]?.init?.method).toBe('POST');
-		expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({
+		expect(JSON.parse(stringifyValue(calls[0]?.init?.body))).toMatchObject({
 			name: 'ping',
 			headers: { 'X-Cron-Secret': 's3cret' },
 			timeoutSeconds: 90,
@@ -115,7 +124,7 @@ describe('registry client (web parity)', () => {
 		await client.patchJob('j1', { enabled: false });
 		expect(calls[1]?.url).toBe('https://q.example.com/api/v1/jobs/j1');
 		expect(calls[1]?.init?.method).toBe('PATCH');
-		expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ enabled: false });
+		expect(JSON.parse(stringifyValue(calls[1]?.init?.body))).toEqual({ enabled: false });
 
 		await client.deleteJob('j1');
 		expect(calls[2]?.init?.method).toBe('DELETE');
@@ -128,9 +137,14 @@ describe('registry client (web parity)', () => {
 	it('listRuns / listMachines / getJob encode params', async () => {
 		const calls: { url: string; init?: RequestInit }[] = [];
 		const client = new QuartuClient({
-			serverUrl: 'https://q.example.com',
+			serverUrl: SERVER_URL,
 			token: 'qt_x',
-			fetchFn: fakeFetch(calls, { runs: [], machines: [], job, previews: [] }) as unknown as typeof fetch
+			fetchFn: fakeFetch(calls, {
+				runs: [],
+				machines: [],
+				job,
+				previews: []
+			}) as unknown as typeof fetch
 		});
 		await client.listRuns({ jobId: 'j1', limit: 5 });
 		expect(calls[0]?.url).toBe('https://q.example.com/api/v1/runs?jobId=j1&limit=5');
@@ -196,7 +210,7 @@ describe('cron validator (canonical parser via the CLI shim)', () => {
 	it('accepts the extended dialect', () => {
 		for (const expr of [
 			'* * * * *',
-			'*/15 * * * *',
+			EVERY_15_MIN,
 			'0 3 * * *',
 			'0 9 1,15 * 1-5',
 			'30 4 29 2 *',
@@ -252,7 +266,12 @@ describe('project job add/remove', () => {
 	});
 
 	it('add creates the file, then a second job appends', () => {
-		upsertProjectJob(file, { id: 'nightly', name: 'Nightly', cron: '0 3 * * *', cmd: 'backup.cmd' });
+		upsertProjectJob(file, {
+			id: 'nightly',
+			name: 'Nightly',
+			cron: '0 3 * * *',
+			cmd: 'backup.cmd'
+		});
 		upsertProjectJob(file, {
 			id: 'hourly',
 			name: 'Hourly',
@@ -270,7 +289,11 @@ describe('project job add/remove', () => {
 		expect(() =>
 			upsertProjectJob(file, { id: 'a', name: 'A2', cron: '0 4 * * *', cmd: 'b.cmd' })
 		).toThrow(/already exists/);
-		upsertProjectJob(file, { id: 'a', name: 'A2', cron: '0 4 * * *', cmd: 'b.cmd' }, { replace: true });
+		upsertProjectJob(
+			file,
+			{ id: 'a', name: 'A2', cron: '0 4 * * *', cmd: 'b.cmd' },
+			{ replace: true }
+		);
 		const cfg = parseProjectConfig(JSON.parse(readFileSync(file, 'utf8')) as unknown);
 		expect(cfg.jobs).toHaveLength(1);
 		expect(cfg.jobs[0]?.cmd).toBe('b.cmd');
@@ -320,9 +343,14 @@ describe('run series + sparkline (graph trends)', () => {
 			]
 		};
 		const client = new QuartuClient({
-			serverUrl: 'https://q.example.com',
+			serverUrl: SERVER_URL,
 			token: 'qt_x',
-			fetchFn: fakeFetch(calls, { windowDays: 30, overview: {}, perJob: {}, series }) as unknown as typeof fetch
+			fetchFn: fakeFetch(calls, {
+				windowDays: 30,
+				overview: {},
+				perJob: {},
+				series
+			}) as unknown as typeof fetch
 		});
 		const res = await client.getRunSeries({ jobId: 'j1', days: 30, bucket: 'day' });
 		expect(res.buckets[0]?.avgDurationMs).toBe(1200);
@@ -332,9 +360,13 @@ describe('run series + sparkline (graph trends)', () => {
 	it('getRunSeries falls back to an empty series on older servers', async () => {
 		const calls: { url: string; init?: RequestInit }[] = [];
 		const client = new QuartuClient({
-			serverUrl: 'https://q.example.com',
+			serverUrl: SERVER_URL,
 			token: 'qt_x',
-			fetchFn: fakeFetch(calls, { windowDays: 7, overview: {}, perJob: {} }) as unknown as typeof fetch
+			fetchFn: fakeFetch(calls, {
+				windowDays: 7,
+				overview: {},
+				perJob: {}
+			}) as unknown as typeof fetch
 		});
 		const res = await client.getRunSeries({ days: 7, bucket: 'hour' });
 		expect(res).toEqual({ bucket: 'hour', windowDays: 7, buckets: [] });

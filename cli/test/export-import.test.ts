@@ -8,27 +8,34 @@ import {
 	type RegistryExportFile
 } from '../src/registry-transfer.js';
 
+const HEALTH_PING = 'health-ping';
+const EVERY_15_MIN = '*/15 * * * *';
+const HEALTH_URL = 'https://example.com/healthz';
+const CRON_SECRET_HEADER = 'X-Cron-Secret';
+const NIGHTLY_BACKUP = 'nightly-backup';
+const WORKER_CRON = 'worker-cron';
+
 const httpJob = {
 	id: 'j-http',
-	name: 'health-ping',
+	name: HEALTH_PING,
 	target: 'http',
 	machineId: null,
 	machineName: null,
 	source: 'manual',
 	nativeId: null,
-	cronExpr: '*/15 * * * *',
+	cronExpr: EVERY_15_MIN,
 	timezone: 'UTC',
 	enabled: true,
 	tags: [],
-	url: 'https://example.com/healthz',
+	url: HEALTH_URL,
 	timeoutMs: 90_000,
 	expectBodyPrefix: 'ok',
-	headerNames: ['X-Cron-Secret']
+	headerNames: [CRON_SECRET_HEADER]
 };
 
 const localJob = {
 	id: 'j-local',
-	name: 'nightly-backup',
+	name: NIGHTLY_BACKUP,
 	target: 'local',
 	machineId: 'm1',
 	machineName: 'my-pc',
@@ -43,7 +50,7 @@ const localJob = {
 
 const cloudJob = {
 	id: 'j-cloud',
-	name: 'worker-cron',
+	name: WORKER_CRON,
 	target: 'cloud',
 	machineId: null,
 	machineName: null,
@@ -60,7 +67,16 @@ function sampleExport(): RegistryExportFile {
 		version: 1,
 		exportedAt: '2026-12-15T00:00:00.000Z',
 		jobs: [httpJob, localJob, cloudJob],
-		machines: [{ id: 'm1', name: 'my-pc', os: 'win32', cliVersion: '0.2.0', lastSeenAt: null, createdAt: '2026-01-01T00:00:00.000Z' }]
+		machines: [
+			{
+				id: 'm1',
+				name: 'my-pc',
+				os: 'win32',
+				cliVersion: '0.2.0',
+				lastSeenAt: null,
+				createdAt: '2026-01-01T00:00:00.000Z'
+			}
+		]
 	};
 }
 
@@ -69,17 +85,23 @@ describe('parseExportFile', () => {
 		const parsed = parseExportFile(JSON.stringify(sampleExport()));
 		expect(parsed.version).toBe(1);
 		expect(parsed.jobs).toHaveLength(3);
-		expect(parsed.jobs[0]?.headerNames).toEqual(['X-Cron-Secret']);
+		expect(parsed.jobs[0]?.headerNames).toEqual([CRON_SECRET_HEADER]);
 		expect(parsed.machines[0]?.name).toBe('my-pc');
 	});
 
 	it('defensively drops header VALUES from a hand-edited export', () => {
 		const tampered = {
 			...sampleExport(),
-			jobs: [{ ...httpJob, headerNames: undefined, headers: { 'X-Cron-Secret': 's3cret-leak' } }]
+			jobs: [
+				{
+					...httpJob,
+					headerNames: undefined,
+					headers: { [CRON_SECRET_HEADER]: 's3cret-leak' }
+				}
+			]
 		};
 		const parsed = parseExportFile(JSON.stringify(tampered));
-		expect(parsed.jobs[0]?.headerNames).toEqual(['X-Cron-Secret']);
+		expect(parsed.jobs[0]?.headerNames).toEqual([CRON_SECRET_HEADER]);
 		expect(serializeExport(parsed)).not.toContain('s3cret-leak');
 		expect(serializeExport(parsed)).not.toContain('"headers"');
 	});
@@ -98,27 +120,20 @@ describe('planImport', () => {
 		const plan = planImport(sampleExport());
 		expect(plan.httpJobs).toEqual([
 			{
-				name: 'health-ping',
-				url: 'https://example.com/healthz',
-				cronExpr: '*/15 * * * *',
+				name: HEALTH_PING,
+				url: HEALTH_URL,
+				cronExpr: EVERY_15_MIN,
 				timezone: 'UTC',
 				enabled: true,
 				timeoutMs: 90_000,
 				expectBodyPrefix: 'ok'
 			}
 		]);
-		expect(plan.skipped).toEqual([
-			{
-				name: 'nightly-backup',
-				target: 'local',
-				reason: expect.stringMatching(/local job/)
-			},
-			{
-				name: 'worker-cron',
-				target: 'cloud',
-				reason: expect.stringMatching(/import-cloudflare/)
-			}
-		]);
+		expect(plan.skipped).toHaveLength(2);
+		expect(plan.skipped[0]).toMatchObject({ name: NIGHTLY_BACKUP, target: 'local' });
+		expect(plan.skipped[0]?.reason).toMatch(/local job/);
+		expect(plan.skipped[1]).toMatchObject({ name: WORKER_CRON, target: 'cloud' });
+		expect(plan.skipped[1]?.reason).toMatch(/import-cloudflare/);
 	});
 
 	it('skips HTTP rows missing url/cronExpr instead of fabricating them', () => {
@@ -150,23 +165,23 @@ describe('importExport round-trip (HTTP subset)', () => {
 		// then import into the empty store.
 		const reparsed = parseExportFile(serializeExport(sampleExport()));
 		const first = await importExport(client, reparsed);
-		expect(first.created).toEqual(['health-ping']);
+		expect(first.created).toEqual([HEALTH_PING]);
 		expect(first.updated).toEqual([]);
-		expect(first.skipped.map((s) => s.name)).toEqual(['nightly-backup', 'worker-cron']);
-		expect(first.headerNamesOnly).toEqual(['health-ping']);
-		expect(store.get('health-ping')).toMatchObject({
-			name: 'health-ping',
-			url: 'https://example.com/healthz',
-			cronExpr: '*/15 * * * *',
+		expect(first.skipped.map((s) => s.name)).toEqual([NIGHTLY_BACKUP, WORKER_CRON]);
+		expect(first.headerNamesOnly).toEqual([HEALTH_PING]);
+		expect(store.get(HEALTH_PING)).toMatchObject({
+			name: HEALTH_PING,
+			url: HEALTH_URL,
+			cronExpr: EVERY_15_MIN,
 			enabled: true
 		});
 		// Header values were never in the export, so none are sent on import.
-		expect(JSON.stringify(store.get('health-ping'))).not.toContain('s3cret');
+		expect(JSON.stringify(store.get(HEALTH_PING))).not.toContain('s3cret');
 
 		// Re-importing the same file updates in place (no duplicate).
 		const second = await importExport(client, reparsed);
 		expect(second.created).toEqual([]);
-		expect(second.updated).toEqual(['health-ping']);
+		expect(second.updated).toEqual([HEALTH_PING]);
 		expect(store.size).toBe(1);
 	});
 });

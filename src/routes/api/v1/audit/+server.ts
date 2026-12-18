@@ -1,7 +1,7 @@
-import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { bearerToken } from '#lib/server/auth';
 import { getDb, listAuditEvents, verifyToken } from '#lib/server/db';
+import { jsonResponse } from '#lib/server/json';
 
 /**
  * Recent audit events (machine-token auth, like every /api/v1 route; the
@@ -11,11 +11,12 @@ import { getDb, listAuditEvents, verifyToken } from '#lib/server/db';
  */
 export const GET: RequestHandler = async ({ request, url }) => {
 	const token = bearerToken(request);
-	if (!token) return json({ error: 'missing bearer token' }, { status: 401 });
+	if (!token) return jsonResponse({ error: 'missing bearer token' }, { status: 401 });
 	const db = getDb();
-	if (!db) return json({ error: 'database not configured' }, { status: 503 });
-	if (!(await verifyToken(db, token))) return json({ error: 'invalid token' }, { status: 401 });
+	if (!db) return jsonResponse({ error: 'database not configured' }, { status: 503 });
+	if (!(await verifyToken(db, token)))
+		return jsonResponse({ error: 'invalid token' }, { status: 401 });
 	const limitRaw = Number(url.searchParams.get('limit') ?? '');
 	const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined;
-	return json({ events: await listAuditEvents(db, limit) });
+	return jsonResponse({ events: await listAuditEvents(db, limit) });
 };

@@ -102,7 +102,7 @@ export async function killProcessTree(
 					// already gone
 				}
 			}, 2_000);
-			escalation.unref?.();
+			escalation.unref();
 			return;
 		} catch {
 			// Not a process-group leader (or already gone): plain kill below.
@@ -180,7 +180,9 @@ export function resolveRunJob(
 		// Match by server job id if known locally.
 		const nativeForServerId = Object.entries(state.jobIds).find(([, v]) => v === id)?.[0];
 		if (nativeForServerId) {
-			const j = state.jobs[nativeForServerId];
+			const j = Object.hasOwn(state.jobs, nativeForServerId)
+				? state.jobs[nativeForServerId]
+				: undefined;
 			if (j) return { id: j.nativeId, name: j.name, command: j.command ?? '' };
 		}
 	}
@@ -242,10 +244,10 @@ export async function executeRun(
 			});
 		};
 
-		child.stdout?.on('data', (chunk: Buffer) => {
+		child.stdout.on('data', (chunk: Buffer) => {
 			stdout.append(chunk.toString('utf8'));
 		});
-		child.stderr?.on('data', (chunk: Buffer) => {
+		child.stderr.on('data', (chunk: Buffer) => {
 			stderr.append(chunk.toString('utf8'));
 		});
 		child.on('error', (err) => {
@@ -253,7 +255,7 @@ export async function executeRun(
 			finish(1, null);
 		});
 		child.on('close', (code, signal) => {
-			finish(code ?? 1, signal ? String(signal) : null);
+			finish(code ?? 1, signal);
 		});
 	});
 }

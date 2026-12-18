@@ -28,6 +28,9 @@ import {
 import type { Env } from './env.ts';
 import { maybePruneOldRuns } from './retention.ts';
 
+const HTTP_STATUS_ATTR = 'http.response.status_code';
+const OUTCOME_ATTR = 'quartu.outcome';
+
 interface DueJob {
 	id: string;
 	name: string;
@@ -83,7 +86,7 @@ async function alert(env: Env, payload: Record<string, unknown>): Promise<void> 
 					body: JSON.stringify(payload),
 					signal: AbortSignal.timeout(10_000)
 				});
-				span.setAttribute('http.response.status_code', res.status);
+				span.setAttribute(HTTP_STATUS_ATTR, res.status);
 				if (!res.ok) span.setStatus({ code: SPAN_STATUS.ERROR });
 			},
 			{ kind: SPAN_KIND.CLIENT }
@@ -164,15 +167,15 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 								timeoutMs: jobTimeoutMs(job)
 							})
 						);
-						fetchSpan.setAttribute('http.response.status_code', response.status);
+						fetchSpan.setAttribute(HTTP_STATUS_ATTR, response.status);
 						// Judge the fetch by the job's own success rule: an explicit
 						// expected status (e.g. 404) makes a 4xx/5xx response success,
 						// matching the cron job root span's status/outcome.
 						if (!isSuccessfulHttpStatus(response.status, expectedStatus)) {
-							fetchSpan.setAttribute('quartu.outcome', 'error');
+							fetchSpan.setAttribute(OUTCOME_ATTR, 'error');
 							fetchSpan.setStatus({ code: SPAN_STATUS.ERROR });
 						} else {
-							fetchSpan.setAttribute('quartu.outcome', 'ok');
+							fetchSpan.setAttribute(OUTCOME_ATTR, 'ok');
 							fetchSpan.setStatus({ code: SPAN_STATUS.OK });
 						}
 						return response;
@@ -244,9 +247,9 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 				}
 			);
 			if (httpStatusCode !== null) {
-				span.setAttribute('http.response.status_code', httpStatusCode);
+				span.setAttribute(HTTP_STATUS_ATTR, httpStatusCode);
 			}
-			span.setAttribute('quartu.outcome', exitCode === 0 ? 'ok' : 'error');
+			span.setAttribute(OUTCOME_ATTR, exitCode === 0 ? 'ok' : 'error');
 			if (exitCode !== 0) span.setStatus({ code: SPAN_STATUS.ERROR });
 			if (exitCode !== 0) {
 				await alert(env, {
@@ -271,7 +274,7 @@ async function runDue(env: Env): Promise<void> {
 		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix, method, body, expected_status FROM jobs
 		 WHERE enabled = 1 AND target = 'http' AND url IS NOT NULL AND cron_expr IS NOT NULL`
 	).all<DueJob>();
-	for (const job of res.results ?? []) {
+	for (const job of res.results) {
 		if (cronMatches(job.cron_expr, now, job.timezone || 'UTC')) {
 			try {
 				// Dedupe: skip only if this same wall-clock minute already fired
@@ -282,7 +285,7 @@ async function runDue(env: Env): Promise<void> {
 				)
 					.bind(job.id, now.toISOString())
 					.all<{ started_at: string }>();
-				const alreadyFiredThisWallMinute = (recent.results ?? []).some((r) =>
+				const alreadyFiredThisWallMinute = recent.results.some((r) =>
 					sameWallMinute(new Date(r.started_at), now, job.timezone || 'UTC')
 				);
 				if (alreadyFiredThisWallMinute) continue;
@@ -296,10 +299,8 @@ async function runDue(env: Env): Promise<void> {
 }
 
 export default {
-	async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-		const telemetry = startTelemetry(
-			collectTelemetryEnv(env as unknown as Record<string, unknown>)
-		);
+	scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): void {
+		const telemetry = startTelemetry(collectTelemetryEnv(env));
 		ctx.waitUntil(
 			runDue(env).finally(async () => {
 				await telemetry.flush();

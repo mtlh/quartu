@@ -1,4 +1,5 @@
 import { cronValidationError, isValidTimeZone } from './cron-parse';
+import { stringifyValue } from './text';
 
 /**
  * Pure HTTP-job validation + execution helpers, shared by the web/server
@@ -273,12 +274,12 @@ export function validateHttpJob(input: {
 	expectedStatus?: unknown;
 	expectStatus?: unknown;
 }): ValidatedHttpJob | { error: string } {
-	const name = String(input.name ?? '')
+	const name = stringifyValue(input.name ?? '')
 		.trim()
 		.slice(0, 120);
-	const urlRaw = String(input.url ?? '').trim();
-	const cronExpr = String(input.cronExpr ?? '').trim();
-	const timezone = String(input.timezone ?? 'UTC').trim() || 'UTC';
+	const urlRaw = stringifyValue(input.url ?? '').trim();
+	const cronExpr = stringifyValue(input.cronExpr ?? '').trim();
+	const timezone = stringifyValue(input.timezone ?? 'UTC').trim() || 'UTC';
 	if (!name) return { error: 'Name is required.' };
 	let url: URL;
 	try {

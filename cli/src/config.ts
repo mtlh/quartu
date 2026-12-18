@@ -5,7 +5,7 @@ import {
 	ConfigError,
 	defaultUserConfigPath,
 	expandEnvVars,
-	findProjectConfigFile,
+	findProjectConfigFile
 } from './paths.js';
 
 export { CLI_VERSION } from './version.js';
@@ -18,7 +18,7 @@ export {
 	expandEnvInRecord,
 	expandEnvVars,
 	findProjectConfigFile,
-	machineOsLabel,
+	machineOsLabel
 } from './paths.js';
 
 const machineConfigSchema = z.object({
@@ -178,7 +178,9 @@ export function loadProjectConfig(
 
 /** Project file `quartu add` writes to: walked-up .quartu.json, else ./ .quartu.json. */
 export function defaultProjectConfigPath(startDir?: string): string {
-	return findProjectConfigFile(startDir) ?? join(resolve(startDir ?? process.cwd()), '.quartu.json');
+	return (
+		findProjectConfigFile(startDir) ?? join(resolve(startDir ?? process.cwd()), '.quartu.json')
+	);
 }
 
 function readProjectRaw(path: string): Record<string, unknown> {
@@ -215,7 +217,12 @@ export function upsertProjectJob(
 			`Job "${job.id}" already exists in ${path}. Use --force to overwrite it.`
 		);
 	}
-	const entry: Record<string, unknown> = { id: job.id, name: job.name, cron: job.cron, cmd: job.cmd };
+	const entry: Record<string, unknown> = {
+		id: job.id,
+		name: job.name,
+		cron: job.cron,
+		cmd: job.cmd
+	};
 	if (job.cwd !== undefined) entry.cwd = job.cwd;
 	if (job.env !== undefined) entry.env = job.env;
 	if (existing >= 0) jobs[existing] = entry;

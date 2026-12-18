@@ -15,7 +15,7 @@ export function stripJsoncComments(text: string): string {
 	let out = '';
 	let inString = false;
 	for (let i = 0; i < text.length; i++) {
-		const ch = text[i] as string;
+		const ch = text[i];
 		const next = text[i + 1] ?? '';
 		if (inString) {
 			out += ch;
@@ -52,7 +52,7 @@ function stripTrailingCommas(text: string): string {
 	let out = '';
 	let inString = false;
 	for (let i = 0; i < text.length; i++) {
-		const ch = text[i] as string;
+		const ch = text[i];
 		if (inString) {
 			out += ch;
 			if (ch === '\\') {
@@ -70,7 +70,7 @@ function stripTrailingCommas(text: string): string {
 		}
 		if (ch === ',') {
 			let j = i + 1;
-			while (j < text.length && /\s/.test(text[j] as string)) j++;
+			while (j < text.length && /\s/.test(text[j])) j++;
 			const after = text[j] ?? '';
 			if (after === '}' || after === ']') continue; // drop trailing comma
 		}
@@ -85,7 +85,9 @@ export function parseWranglerJsonc(text: string): unknown {
 	try {
 		return JSON.parse(cleaned) as unknown;
 	} catch (e) {
-		throw new Error(`invalid wrangler JSON/JSONC: ${e instanceof Error ? e.message : String(e)}`);
+		throw new Error(`invalid wrangler JSON/JSONC: ${e instanceof Error ? e.message : String(e)}`, {
+			cause: e
+		});
 	}
 }
 
@@ -111,7 +113,7 @@ export function extractWorkerNameFromJson(config: unknown): string | null {
 function stripTomlComment(line: string): string {
 	let quote: string | null = null;
 	for (let i = 0; i < line.length; i++) {
-		const ch = line[i] as string;
+		const ch = line[i];
 		if (quote) {
 			if (ch === quote) quote = null;
 		} else if (ch === '"' || ch === "'") {
@@ -136,9 +138,10 @@ export function extractWorkerNameFromToml(text: string): string | null {
 		const line = raw.trim();
 		if (line.length === 0) continue;
 		if (line.startsWith('[')) break;
-		const m = line.match(/^name\s*=\s*(?:"([^"]*)"|'([^']*)')/);
+		const m = line.match(/^name\s*=\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)')/);
 		if (m) {
-			const value = (m[1] ?? m[2] ?? '').trim();
+			const groups: Record<string, string | undefined> = m.groups ?? {};
+			const value = (groups.double ?? groups.single ?? '').trim();
 			return value.length > 0 ? value : null;
 		}
 	}
@@ -150,10 +153,10 @@ export function parseWranglerTomlCrons(text: string): string[] {
 	const lines = tomlLines(text);
 	let inTriggers = false;
 	for (let i = 0; i < lines.length; i++) {
-		const line = (lines[i] as string).trim();
+		const line = lines[i].trim();
 		const section = line.match(/^\[\[?\s*([^\]]+?)\s*\]\]?/);
 		if (section) {
-			inTriggers = (section[1] as string).trim() === 'triggers';
+			inTriggers = section[1].trim() === 'triggers';
 			continue;
 		}
 		if (!inTriggers) continue;
@@ -163,12 +166,13 @@ export function parseWranglerTomlCrons(text: string): string[] {
 		let joined = line.slice(line.indexOf('['));
 		while (!joined.includes(']') && i + 1 < lines.length) {
 			i++;
-			joined += `\n${lines[i] as string}`;
+			joined += `\n${lines[i]}`;
 		}
 		const inside = joined.slice(joined.indexOf('[') + 1, joined.indexOf(']'));
 		const out: string[] = [];
-		for (const m of inside.matchAll(/"([^"]*)"|'([^']*)'/g)) {
-			const value = (m[1] ?? m[2] ?? '').trim();
+		for (const m of inside.matchAll(/"(?<double>[^"]*)"|'(?<single>[^']*)'/g)) {
+			const groups: Record<string, string | undefined> = m.groups ?? {};
+			const value = (groups.double ?? groups.single ?? '').trim();
 			if (value.length > 0) out.push(value);
 		}
 		return out;

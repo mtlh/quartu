@@ -1,3 +1,4 @@
+const EVERY_15_MIN = '*/15 * * * *';
 /**
  * Shared cron dialect corpus: the VALID/INVALID tables and normalisation
  * cases exercised by both test runners — the web suite (src/lib/cron.test.ts,
@@ -9,7 +10,7 @@
 export const CRON_VALID = [
 	// numeric base dialect
 	'* * * * *',
-	'*/15 * * * *',
+	EVERY_15_MIN,
 	'0 3 * * *',
 	'0 9 1,15 * 1-5',
 	'30 4 29 2 *',
@@ -139,5 +140,5 @@ export const CRON_NORMALIZE_CASES: Array<[string, string]> = [
 	['0 9 * * FRIL', '0 9 * * 5L'],
 	['0 9 * * FRI#3', '0 9 * * 5#3'],
 	['0 9 * jan mon', '0 9 * 1 1'],
-	['*/15 * * * *', '*/15 * * * *']
+	[EVERY_15_MIN, EVERY_15_MIN]
 ];

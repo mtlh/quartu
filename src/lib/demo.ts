@@ -1,10 +1,15 @@
 import type { Job, Machine, Run } from './types';
 
+const DEMO_MACHINE_ID = 'demo-machine-1';
+const DEMO_MACHINE_NAME = 'windows-pc (demo)';
+const DEMO_BACKUP_JOB = 'nightly-backup';
+const DEMO_TIMEZONE = 'Europe/London';
+
 /** Shown until a D1 database is bound + migrated and a machine syncs. */
 export const demoMachines: Machine[] = [
 	{
-		id: 'demo-machine-1',
-		name: 'windows-pc (demo)',
+		id: DEMO_MACHINE_ID,
+		name: DEMO_MACHINE_NAME,
 		os: 'win32',
 		cliVersion: '0.0.0-demo',
 		lastSeenAt: new Date().toISOString(),
@@ -20,14 +25,14 @@ const created = iso(-60 * 24 * 30);
 export const demoJobs: Job[] = [
 	{
 		id: 'demo-1',
-		name: 'nightly-backup',
+		name: DEMO_BACKUP_JOB,
 		target: 'local',
-		machineId: 'demo-machine-1',
-		machineName: 'windows-pc (demo)',
+		machineId: DEMO_MACHINE_ID,
+		machineName: DEMO_MACHINE_NAME,
 		source: 'quartu',
 		nativeId: '\\Quartu\\nightly-backup',
 		cronExpr: '0 3 * * *',
-		timezone: 'Europe/London',
+		timezone: DEMO_TIMEZONE,
 		command: '',
 		commandFingerprint: 'f39cea0180f2a7188730db418207a0ca9e18df75008185fb7c1b9696a07df4a2',
 		url: null,
@@ -53,12 +58,12 @@ export const demoJobs: Job[] = [
 		id: 'demo-2',
 		name: 'inbox-triage-reminder',
 		target: 'local',
-		machineId: 'demo-machine-1',
-		machineName: 'windows-pc (demo)',
+		machineId: DEMO_MACHINE_ID,
+		machineName: DEMO_MACHINE_NAME,
 		source: 'imported',
 		nativeId: '\\Microsoft\\Office\\DemoReminder',
 		cronExpr: '0 9 * * 1-5',
-		timezone: 'Europe/London',
+		timezone: DEMO_TIMEZONE,
 		command: '',
 		commandFingerprint: '94532252bf36d7c18055c1d070afa6b08394925277ae45802d7e97fece4c2aad',
 		url: null,
@@ -84,12 +89,12 @@ export const demoJobs: Job[] = [
 		id: 'demo-3',
 		name: 'old-export (disabled import)',
 		target: 'local',
-		machineId: 'demo-machine-1',
-		machineName: 'windows-pc (demo)',
+		machineId: DEMO_MACHINE_ID,
+		machineName: DEMO_MACHINE_NAME,
 		source: 'imported',
 		nativeId: '\\Legacy\\old-export',
 		cronExpr: null,
-		timezone: 'Europe/London',
+		timezone: DEMO_TIMEZONE,
 		command: '',
 		commandFingerprint: '8b7af1d5208185e41f92593c336cbe6a6eac33645ade388c47cef77f14aef20d',
 		url: null,
@@ -192,7 +197,7 @@ export const demoRuns: Run[] = [
 	{
 		id: 'demo-run-2',
 		jobId: 'demo-1',
-		jobName: 'nightly-backup',
+		jobName: DEMO_BACKUP_JOB,
 		startedAt: iso(-180),
 		finishedAt: iso(-164),
 		exitCode: 0,
@@ -227,7 +232,7 @@ for (let i = 0; i < 14; i++) {
 	demoRuns.push({
 		id: `demo-run-backup-${i}`,
 		jobId: 'demo-1',
-		jobName: 'nightly-backup',
+		jobName: DEMO_BACKUP_JOB,
 		startedAt: iso(backupStartMins),
 		finishedAt: iso(backupStartMins + backupDurationMs / 60_000),
 		exitCode: i === 5 ? 1 : 0,

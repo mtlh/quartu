@@ -113,10 +113,10 @@ function resolveToken(token: string, fieldIndex: number): { value: number } | { 
 	if (/^\d+$/.test(token)) return { value: Number(token) };
 	const upper = token.toUpperCase();
 	if (fieldIndex === 3 && upper in MONTH_NAME_VALUES) {
-		return { value: MONTH_NAME_VALUES[upper] as number };
+		return { value: MONTH_NAME_VALUES[upper] };
 	}
 	if (fieldIndex === 4 && upper in DOW_NAME_VALUES) {
-		return { value: DOW_NAME_VALUES[upper] as number };
+		return { value: DOW_NAME_VALUES[upper] };
 	}
 	if (/^[A-Za-z]+$/.test(token)) {
 		if (fieldIndex === 3 || fieldIndex === 4) {
@@ -193,7 +193,7 @@ function fullRangeSet(min: number, max: number): Set<number> {
 }
 
 function parseFieldFull(field: string, fieldIndex: number): ParsedField {
-	const [min, max] = FIELD_RANGES[fieldIndex] as [number, number];
+	const [min, max] = FIELD_RANGES[fieldIndex];
 	const label = FIELD_LABELS[fieldIndex];
 
 	if (fieldIndex === 2 || fieldIndex === 4) {
@@ -232,7 +232,7 @@ function parseFieldFull(field: string, fieldIndex: number): ParsedField {
 		}
 		const nth = field.match(/^([A-Za-z]{3}|\d+)#(\d+)$/);
 		if (nth) {
-			const res = resolveToken(nth[1] as string, fieldIndex);
+			const res = resolveToken(nth[1], fieldIndex);
 			if ('error' in res) return { error: `day-of-week field "${field}": ${res.error}` };
 			if (res.value > 7) {
 				return { error: `day-of-week field "${field}": weekday out of range (0–7)` };
@@ -249,7 +249,7 @@ function parseFieldFull(field: string, fieldIndex: number): ParsedField {
 		}
 		const last = field.match(/^([A-Za-z]{3}|\d+)L$/i);
 		if (last) {
-			const res = resolveToken(last[1] as string, fieldIndex);
+			const res = resolveToken(last[1], fieldIndex);
 			if ('error' in res) return { error: `day-of-week field "${field}": ${res.error}` };
 			if (res.value > 7) {
 				return { error: `day-of-week field "${field}": weekday out of range (0–7)` };
@@ -328,17 +328,17 @@ function parseCronInternal(expr: string): { parts: CronParts } | { error: string
 		if ('error' in p) return { error: p.error };
 	}
 	const sets = parsed as Array<Extract<ParsedField, { values: Set<number> }>>;
-	const dow = sets[4]?.values as Set<number>;
+	const dow = sets[4]?.values;
 	if (dow.has(7)) {
 		dow.delete(7);
 		dow.add(0);
 	}
 	return {
 		parts: {
-			minute: sets[0]?.values as Set<number>,
-			hour: sets[1]?.values as Set<number>,
-			dayOfMonth: sets[2]?.values as Set<number>,
-			month: sets[3]?.values as Set<number>,
+			minute: sets[0]?.values,
+			hour: sets[1]?.values,
+			dayOfMonth: sets[2]?.values,
+			month: sets[3]?.values,
 			dayOfWeek: dow,
 			domRestricted: sets[2]?.restricted ?? true,
 			dowRestricted: sets[4]?.restricted ?? true,
@@ -395,12 +395,12 @@ export function normalizeCronExpr(expr: string): string | null {
 			if (i === 4) {
 				const nth = field.match(/^([A-Za-z]{3}|\d+)#(\d+)$/);
 				if (nth) {
-					const res = resolveToken(nth[1] as string, i);
+					const res = resolveToken(nth[1], i);
 					if (!('error' in res)) return `${res.value}#${nth[2]}`;
 				}
 				const last = field.match(/^([A-Za-z]{3}|\d+)L$/i);
 				if (last) {
-					const res = resolveToken(last[1] as string, i);
+					const res = resolveToken(last[1], i);
 					if (!('error' in res)) return `${res.value}L`;
 				}
 			}

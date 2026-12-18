@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { createHttpJob, getDb, loadJobsPage, validateHttpJob } from '#lib/server/db';
+import { stringifyValue } from '#lib/text';
 
 export const load: PageServerLoad = async () => {
 	return loadJobsPage(getDb(), 'cloud');
@@ -13,7 +14,7 @@ export const actions: Actions = {
 		const form = await request.formData();
 		// Headers: one "Name: value" per line (values are write-only after this).
 		const headers: Record<string, string> = {};
-		for (const line of String(form.get('headers') ?? '').split(/\r?\n/)) {
+		for (const line of stringifyValue(form.get('headers') ?? '').split(/\r?\n/)) {
 			const trimmed = line.trim();
 			if (!trimmed) continue;
 			const sep = trimmed.indexOf(':');
@@ -21,18 +22,18 @@ export const actions: Actions = {
 				return fail(400, { error: `Invalid header line: ${trimmed} (expected "Name: value").` });
 			headers[trimmed.slice(0, sep).trim()] = trimmed.slice(sep + 1).trim();
 		}
-		const timeoutRaw = String(form.get('timeout') ?? '').trim();
-		const expectedStatusRaw = String(form.get('expectedStatus') ?? '').trim();
-		const bodyRaw = String(form.get('body') ?? '');
+		const timeoutRaw = stringifyValue(form.get('timeout') ?? '').trim();
+		const expectedStatusRaw = stringifyValue(form.get('expectedStatus') ?? '').trim();
+		const bodyRaw = stringifyValue(form.get('body') ?? '');
 		const input = {
-			name: String(form.get('name') ?? ''),
-			url: String(form.get('url') ?? ''),
-			cronExpr: String(form.get('cron') ?? ''),
-			timezone: String(form.get('timezone') ?? 'UTC'),
+			name: stringifyValue(form.get('name') ?? ''),
+			url: stringifyValue(form.get('url') ?? ''),
+			cronExpr: stringifyValue(form.get('cron') ?? ''),
+			timezone: stringifyValue(form.get('timezone') ?? 'UTC'),
 			headers,
 			...(timeoutRaw ? { timeoutSeconds: Number(timeoutRaw) } : {}),
-			expectBodyPrefix: String(form.get('expectBodyPrefix') ?? '').trim() || undefined,
-			method: String(form.get('method') ?? '').trim() || undefined,
+			expectBodyPrefix: stringifyValue(form.get('expectBodyPrefix') ?? '').trim() || undefined,
+			method: stringifyValue(form.get('method') ?? '').trim() || undefined,
 			// Body is sent as-is (no trimming); empty means no body.
 			body: bodyRaw || undefined,
 			...(expectedStatusRaw ? { expectedStatus: Number(expectedStatusRaw) } : {})

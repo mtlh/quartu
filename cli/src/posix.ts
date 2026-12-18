@@ -76,10 +76,10 @@ export const defaultCommandRunner: CommandRunner = (input) =>
 				// already gone
 			}
 		}, timeoutMs);
-		child.stdout?.on('data', (chunk: Buffer) => {
+		child.stdout.on('data', (chunk: Buffer) => {
 			stdout += chunk.toString('utf8');
 		});
-		child.stderr?.on('data', (chunk: Buffer) => {
+		child.stderr.on('data', (chunk: Buffer) => {
 			stderr += chunk.toString('utf8');
 		});
 		child.on('error', (err) => {
@@ -109,8 +109,8 @@ export const defaultCommandRunner: CommandRunner = (input) =>
 				);
 			}
 		});
-		if (input.input !== undefined) child.stdin?.write(input.input);
-		child.stdin?.end();
+		if (input.input !== undefined) child.stdin.write(input.input);
+		child.stdin.end();
 	});
 
 export interface PosixBackendOpts {
@@ -119,7 +119,9 @@ export interface PosixBackendOpts {
 	crontabCommand?: string;
 }
 
-function resolveOpts(opts: PosixBackendOpts): Required<Pick<PosixBackendOpts, 'platform' | 'crontabCommand'>> & {
+function resolveOpts(opts: PosixBackendOpts): Required<
+	Pick<PosixBackendOpts, 'platform' | 'crontabCommand'>
+> & {
 	runner: CommandRunner;
 } {
 	return {
@@ -141,8 +143,7 @@ function errorText(e: unknown): string {
  * macOS when none is installed yet) is an empty crontab, not a failure.
  */
 export async function readUserCrontab(opts: PosixBackendOpts = {}): Promise<string> {
-	const { runner, crontabCommand, platform } = resolveOpts(opts);
-	void platform;
+	const { runner, crontabCommand } = resolveOpts(opts);
 	try {
 		const { stdout } = await runner({ file: crontabCommand, args: ['-l'] });
 		return stdout;
@@ -187,7 +188,8 @@ export async function installPosixEntry(
 	opts: PosixBackendOpts = {}
 ): Promise<InstallPosixResult> {
 	const segment = segmentFromQuartuRef(input.segment);
-	if (!segment) throw new CrontabError(`Refusing to install: id "${input.segment}" has no usable segment.`);
+	if (!segment)
+		throw new CrontabError(`Refusing to install: id "${input.segment}" has no usable segment.`);
 	const current = await readUserCrontab(opts);
 	const next = upsertManagedCrontabEntry(current, {
 		segment,
@@ -195,9 +197,7 @@ export async function installPosixEntry(
 		command: input.command
 	});
 	await writeUserCrontab(next, opts);
-	const line = next
-		.split('\n')
-		.find((l) => l.endsWith(`# quartu:${segment}`)) as string;
+	const line = next.split('\n').find((l) => l.endsWith(`# quartu:${segment}`)) as string;
 	const verified = parseQuartuCrontab(await readUserCrontab(opts)).some(
 		(j) => j.nativeId === quartuNativeId(segment)
 	);
@@ -220,7 +220,8 @@ export async function uninstallPosixEntry(
 	opts: PosixBackendOpts = {}
 ): Promise<UninstallPosixResult> {
 	const segment = segmentFromQuartuRef(input.id);
-	if (!segment) throw new CrontabError(`Refusing to uninstall: id "${input.id}" has no usable segment.`);
+	if (!segment)
+		throw new CrontabError(`Refusing to uninstall: id "${input.id}" has no usable segment.`);
 	const current = await readUserCrontab(opts);
 	const { text, removed } = removeManagedCrontabEntry(current, segment);
 	if (removed === 0) {

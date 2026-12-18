@@ -20,7 +20,7 @@ export function parseCsv(text: string): string[][] {
 	let i = 0;
 	const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 	while (i < src.length) {
-		const ch = src[i] as string;
+		const ch = src[i];
 		if (inQuotes) {
 			if (ch === '"') {
 				if (src[i + 1] === '"') {
@@ -79,12 +79,13 @@ export function parseSchtasksDate(value: string): string | null {
 	if (/^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(iso)) return new Date(iso).toISOString();
 
 	const m = v.match(
-		/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i
+		/^(?<first>\d{1,2})\/(?<second>\d{1,2})\/(?<year>\d{2,4})(?:[ T]+(?<hour>\d{1,2}):(?<minute>\d{2})(?::(?<seconds>\d{2}))?\s*(?<ampm>AM|PM)?)?$/i
 	);
 	if (m) {
-		const a = Number(m[1]);
-		const b = Number(m[2]);
-		const yearRaw = Number(m[3]);
+		const groups: Record<string, string | undefined> = m.groups ?? {};
+		const a = Number(groups.first);
+		const b = Number(groups.second);
+		const yearRaw = Number(groups.year);
 		const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
 		let day: number;
 		let month: number;
@@ -95,7 +96,7 @@ export function parseSchtasksDate(value: string): string | null {
 			month = a;
 			day = b;
 		} else {
-			const locale = Intl.DateTimeFormat().resolvedOptions().locale ?? '';
+			const locale = Intl.DateTimeFormat().resolvedOptions().locale;
 			if (/^en[-_]US/i.test(locale)) {
 				month = a;
 				day = b;
@@ -104,10 +105,10 @@ export function parseSchtasksDate(value: string): string | null {
 				month = b;
 			}
 		}
-		let hour = m[4] !== undefined ? Number(m[4]) : 0;
-		const minute = m[5] !== undefined ? Number(m[5]) : 0;
-		const second = m[6] !== undefined ? Number(m[6]) : 0;
-		const ampm = m[7]?.toUpperCase();
+		let hour = groups.hour !== undefined ? Number(groups.hour) : 0;
+		const minute = groups.minute !== undefined ? Number(groups.minute) : 0;
+		const second = groups.seconds !== undefined ? Number(groups.seconds) : 0;
+		const ampm = groups.ampm?.toUpperCase();
 		if (ampm === 'PM' && hour < 12) hour += 12;
 		if (ampm === 'AM' && hour === 12) hour = 0;
 		const d = new Date(year, month - 1, day, hour, minute, second);
@@ -139,11 +140,14 @@ const DAY_NAMES: Record<string, number> = {
 };
 
 function parseStartMinutes(startTime: string): { minute: number; hour: number } | null {
-	const m = startTime.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+	const m = startTime
+		.trim()
+		.match(/^(?<hour>\d{1,2}):(?<minute>\d{2})(?::(?<seconds>\d{2}))?\s*(?<ampm>AM|PM)?$/i);
 	if (!m) return null;
-	let hour = Number(m[1]);
-	const minute = Number(m[2]);
-	const ampm = m[3 + 1]?.toUpperCase(); // m[4]
+	const groups: Record<string, string | undefined> = m.groups ?? {};
+	let hour = Number(groups.hour);
+	const minute = Number(groups.minute);
+	const ampm = groups.ampm?.toUpperCase();
 	const ap = startTime.slice(-2).toUpperCase();
 	const meridiem = ampm ?? (ap === 'AM' || ap === 'PM' ? ap : undefined);
 	if (meridiem === 'PM' && hour < 12) hour += 12;
@@ -225,7 +229,7 @@ export const isQuartuWrapperTaskId = isQuartuTaskId;
 export function parseSchtasksCsv(csv: string): ScannedJob[] {
 	const rows = parseCsv(csv);
 	if (rows.length < 2) return [];
-	const header = (rows[0] as string[]).map((h) => h.trim().toLowerCase());
+	const header = rows[0].map((h) => h.trim().toLowerCase());
 	const idx = (name: string): number => header.indexOf(name.toLowerCase());
 	const get = (row: string[], name: string): string => {
 		const i = idx(name);
