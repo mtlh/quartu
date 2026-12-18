@@ -229,6 +229,8 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 			'quartu.component': 'cron',
 			'quartu.operation': 'http_job',
 			'quartu.provider': 'http',
+			'quartu.job_id': job.id,
+			'quartu.job_name': job.name,
 			'http.request.method': method
 		},
 		async (span) => {
@@ -246,6 +248,7 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 					{
 						'quartu.provider': 'http',
 						'quartu.operation': 'fetch',
+						'quartu.job_id': job.id,
 						'http.request.method': method,
 						...(host ? { 'server.address': host } : {})
 					},

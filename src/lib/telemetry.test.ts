@@ -178,6 +178,18 @@ test('defaults service name to quartu and parses helpers safely', () => {
 	assert.equal(parseTraceparent('not-a-traceparent'), null);
 });
 
+test('keeps safe quartu job identity attributes', () => {
+	const attrs = sanitizeSpanAttributes({
+		'quartu.job_id': 'job-123',
+		'quartu.job_name': 'Nightly backup',
+		'quartu.unknown': 'drop'
+	});
+	assert.deepEqual(attrs, {
+		'quartu.job_id': 'job-123',
+		'quartu.job_name': 'Nightly backup'
+	});
+});
+
 test('redacts sensitive attributes, URLs, span names and status messages', () => {
 	const attrs = sanitizeSpanAttributes({
 		'http.request.method': 'GET',
