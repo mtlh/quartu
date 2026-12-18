@@ -12,7 +12,14 @@ import {
 	parseRunRetentionDays,
 	pruneOldRuns,
 	RUN_RETENTION_BATCH_SIZE
-} from '../../workers/cron/src/index.js';
+} from '../../workers/cron/src/retention.js';
+
+describe('Worker entrypoint exports only the handler', () => {
+	it('exports no named values (workerd rejects non-handler exports)', async () => {
+		const mod = await import('../../workers/cron/src/index.js');
+		expect(Object.keys(mod)).toEqual(['default']);
+	});
+});
 
 interface RecordedStmt {
 	sql: string;
