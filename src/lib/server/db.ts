@@ -178,7 +178,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 
 const JOB_SELECT = `SELECT j.*, m.name AS machine_name,
     lr.http_status_code AS latest_run_http_status_code,
-    lr.stdout_truncated AS latest_run_stdout
+    CASE WHEN lr.http_status_code IS NULL THEN lr.stdout_truncated END AS latest_run_stdout
   FROM jobs j
   LEFT JOIN machines m ON m.id = j.machine_id
   LEFT JOIN runs lr ON lr.id = (
