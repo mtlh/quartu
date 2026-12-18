@@ -260,7 +260,10 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 							})
 						);
 						fetchSpan.setAttribute('http.response.status_code', response.status);
-						if (response.status >= 400) {
+						// Judge the fetch by the job's own success rule: an explicit
+						// expected status (e.g. 404) makes a 4xx/5xx response success,
+						// matching the cron job root span's status/outcome.
+						if (!isSuccessfulHttpStatus(response.status, expectedStatus)) {
 							fetchSpan.setAttribute('quartu.outcome', 'error');
 							fetchSpan.setStatus({ code: SPAN_STATUS.ERROR });
 						} else {

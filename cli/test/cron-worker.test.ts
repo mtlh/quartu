@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import { shutdownTelemetry } from '../../src/lib/telemetry.ts';
 
 /**
  * Tests for the quartu-cron Worker (workers/cron/src/index.ts), run here
@@ -251,5 +253,64 @@ describe('scheduled firing (runDue via the default export)', () => {
 		vi.stubGlobal('fetch', fetchMock);
 		await runScheduled(db);
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it('marks the fetch span successful when an explicit expected status matches a 4xx response', async () => {
+		const requests: string[] = [];
+		const server = createServer((req, res) => {
+			const chunks: Buffer[] = [];
+			req.on('data', (chunk: Buffer) => chunks.push(chunk));
+			req.on('end', () => {
+				requests.push(Buffer.concat(chunks).toString('utf8'));
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end('{}');
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const address = server.address();
+		if (!address || typeof address === 'string') throw new Error('no port');
+		const realFetch = globalThis.fetch;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url =
+					typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+				if (url.startsWith(`http://127.0.0.1:${address.port}`)) return realFetch(input, init);
+				return new Response('missing', { status: 404 });
+			})
+		);
+		try {
+			const db = new FakeDb();
+			db.dueJobs = [{ ...job, expected_status: 404 }];
+			await runScheduled(db, {
+				OTEL_SERVICE_NAME: 'quartu-cron-test',
+				OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${address.port}/v1/traces`,
+				OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
+				OTEL_TRACES_SAMPLER: 'always_on',
+				OTEL_BSP_SCHEDULE_DELAY: '60000'
+			});
+			const deadline = Date.now() + 2000;
+			while (requests.length === 0 && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			expect(requests.length).toBe(1);
+			const payload = JSON.parse(requests[0]!) as {
+				resourceSpans: Array<{
+					scopeSpans: Array<{ spans: Array<{ name: string; status: { code: number } }> }>;
+				}>;
+			};
+			const spans = payload.resourceSpans.flatMap((rs) =>
+				rs.scopeSpans.flatMap((ss) => ss.spans)
+			);
+			const fetchSpan = spans.find((span) => span.name === 'quartu.http_job.fetch');
+			expect(fetchSpan).toBeDefined();
+			expect(fetchSpan?.status.code).toBe(1);
+			const insert = db.recorded.find((r) => r.sql.includes('INSERT INTO runs'));
+			expect(insert?.binds[4]).toBe(0);
+		} finally {
+			await shutdownTelemetry();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			server.closeAllConnections?.();
+		}
 	});
 });
