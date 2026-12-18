@@ -2,7 +2,7 @@
 	"$schema": "./node_modules/wrangler/config-schema.json",
 	"name": "quartu",
 	"compatibility_date": "2026-11-15",
-	"compatibility_flags": ["nodejs_als", "nodejs_compat"],
+	"compatibility_flags": ["nodejs_als", "nodejs_compat", "global_fetch_strictly_public"],
 	"main": ".svelte-kit/cloudflare/bundle/index.js",
 	"assets": {
 		"binding": "ASSETS",
