@@ -4,6 +4,7 @@ import { bearerToken } from '#lib/server/auth';
 import { getDb, listRuns, recordRun, verifyToken } from '#lib/server/db';
 import { cloudflareEnv } from '#lib/server/platform';
 import { SPAN_KIND, SPAN_STATUS, withSpan } from '#lib/telemetry';
+import { validateRunReport } from '#lib/server/sync-input';
 
 interface Body {
 	nativeId?: string;
@@ -43,16 +44,18 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!body?.nativeId || typeof body.exitCode !== 'number') {
-		return json({ error: 'nativeId and numeric exitCode required' }, { status: 400 });
-	}
+	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
+	const inputError = validateRunReport(body);
+	if (inputError) return json({ error: inputError }, { status: 400 });
+	const nativeId = body.nativeId as string;
+	const exitCode = body.exitCode as number;
 	const now = new Date().toISOString();
 	// Metadata-only: local stdout/stderr are never accepted or stored, even
 	// if a client sends them in the body.
 	const runId = await recordRun(db, {
-		nativeId: body.nativeId,
+		nativeId,
 		machineId: verified.machineId,
-		exitCode: body.exitCode,
+		exitCode,
 		startedAt: body.startedAt ?? now,
 		finishedAt: body.finishedAt ?? now,
 		trigger: body.trigger ?? 'scheduled'
@@ -61,7 +64,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	// Optional failure alert (QUARTU_ALERT_WEBHOOK_URL secret). Best-effort.
 	const webhook = cloudflareEnv().QUARTU_ALERT_WEBHOOK_URL;
-	if (webhook && body.exitCode !== 0) {
+	if (webhook && exitCode !== 0) {
 		try {
 			await withSpan(
 				'quartu.alert.webhook',
@@ -77,9 +80,9 @@ export const POST: RequestHandler = async ({ request }) => {
 						headers: { 'content-type': 'application/json' },
 						body: JSON.stringify({
 							source: 'quartu',
-							jobNativeId: body.nativeId,
+							jobNativeId: nativeId,
 							runId,
-							exitCode: body.exitCode,
+							exitCode,
 							at: body.finishedAt ?? now
 						}),
 						signal: AbortSignal.timeout(10_000)

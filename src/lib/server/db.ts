@@ -1101,7 +1101,10 @@ export interface SyncJobInput {
  * anything else becomes null (never store unvalidated strings as commands).
  */
 export function resolveCommandFingerprint(job: SyncJobInput): string | null {
-	const fp = job.commandFingerprint?.trim().toLowerCase();
+	// Defensive type check: this function is also reachable from persisted
+	// rows/client JSON and must never throw on a malformed optional field.
+	const fp =
+		typeof job.commandFingerprint === 'string' ? job.commandFingerprint.trim().toLowerCase() : '';
 	if (fp && /^[0-9a-f]{64}$/.test(fp)) return fp;
 	if (typeof job.command === 'string' && job.command.length > 0) return hashToken(job.command);
 	return null;

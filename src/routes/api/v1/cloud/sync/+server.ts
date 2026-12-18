@@ -4,6 +4,7 @@ import { bearerToken } from '#lib/server/auth';
 import { getDb } from '#lib/server/platform';
 import { syncCloudJobs, verifyToken, type SyncJobInput } from '#lib/server/db';
 import { withSpan } from '#lib/telemetry';
+import { validateCloudSyncRequest } from '#lib/server/sync-input';
 
 interface Body {
 	jobs?: SyncJobInput[];
@@ -21,17 +22,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	}
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!Array.isArray(body?.jobs) || body.jobs.length === 0) {
-		// Empty payload would prune every imported cloud job (full-snapshot
-		// semantics) — refuse it; delete jobs individually instead.
-		return json({ error: 'jobs[] must be non-empty' }, { status: 400 });
-	}
-	for (const job of body.jobs) {
-		if (!job.nativeId || !job.name || !job.cronExpr) {
-			return json({ error: 'each job needs nativeId, name and cronExpr' }, { status: 400 });
-		}
-	}
-	const jobs = body.jobs;
+	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
+	const inputError = validateCloudSyncRequest(body);
+	if (inputError) return json({ error: inputError }, { status: 400 });
+	const jobs = body.jobs as SyncJobInput[];
 	const accepted = (await withSpan(
 		'quartu.sync.cloud_apply',
 		{

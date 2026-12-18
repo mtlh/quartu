@@ -11,6 +11,7 @@ import {
 	type SyncJobInput
 } from '#lib/server/db';
 import { withSpan } from '#lib/telemetry';
+import { validateSyncRequest } from '#lib/server/sync-input';
 
 interface Body {
 	machine?: { name?: string; os?: string; cliVersion?: string };
@@ -26,23 +27,20 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!verified) return json({ error: 'invalid token' }, { status: 401 });
 
 	const body = (await request.json().catch(() => null)) as Body | null;
-	if (!body?.machine?.name || !Array.isArray(body.jobs)) {
-		return json({ error: 'machine.name and jobs[] required' }, { status: 400 });
-	}
-	for (const job of body.jobs) {
-		if (!job.nativeId || !job.name) {
-			return json({ error: 'each job needs nativeId and name' }, { status: 400 });
-		}
-	}
+	if (!body) return json({ error: 'JSON body required' }, { status: 400 });
+	const inputError = validateSyncRequest(body);
+	if (inputError) return json({ error: inputError }, { status: 400 });
+	const machine = body.machine as { name: string; os?: string; cliVersion?: string };
+	const jobs = body.jobs as SyncJobInput[];
 
-	const bindError = await checkAndBindTokenMachine(db, verified, body.machine.name);
+	const bindError = await checkAndBindTokenMachine(db, verified, machine.name);
 	if (bindError) return json({ error: bindError }, { status: 403 });
 
 	const machineId = await upsertMachine(
 		db,
-		body.machine.name,
-		body.machine.os ?? '',
-		body.machine.cliVersion ?? ''
+		machine.name,
+		machine.os ?? '',
+		machine.cliVersion ?? ''
 	);
 	if (!verified.machineId) await bindTokenToMachine(db, verified.tokenId, machineId);
 	// Server forces the local/imported shape from an explicit allowlist: a
@@ -50,7 +48,7 @@ export const POST: RequestHandler = async ({ request }) => {
 	// forge url/source/cwd/tags fields. `command` is passed only so legacy
 	// clients' plaintext can be hashed server-side and discarded (see
 	// resolveCommandFingerprint) — current clients send only the fingerprint.
-	const forcedJobs = body.jobs.map((job) => ({
+	const forcedJobs = jobs.map((job) => ({
 		nativeId: job.nativeId,
 		name: job.name,
 		cronExpr: job.cronExpr ?? null,
@@ -76,5 +74,5 @@ export const POST: RequestHandler = async ({ request }) => {
 		},
 		() => syncJobs(db, machineId, forcedJobs)
 	)) as Record<string, string>;
-	return json({ machineId, jobIds, accepted: body.jobs.length });
+	return json({ machineId, jobIds, accepted: jobs.length });
 };
