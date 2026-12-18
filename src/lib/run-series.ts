@@ -95,7 +95,12 @@ export function emptySeriesBucket(bucketStart: Date): RunSeriesBucket {
 	};
 }
 
-/** Every bucket covering the trailing window, oldest first, gap-filled. */
+/**
+ * Every bucket covering the trailing window, oldest first, gap-filled.
+ * Includes the partial bucket at the window's leading edge so a run inside
+ * the cutoff..bucket-start remainder is not silently dropped (SQL filters
+ * runs by the exact cutoff, so the skeleton must cover that same range).
+ */
 export function emptySeriesBuckets(
 	days: number,
 	bucket: SeriesBucketSize,
@@ -103,9 +108,7 @@ export function emptySeriesBuckets(
 ): RunSeriesBucket[] {
 	const step = seriesBucketMs(bucket);
 	const last = bucketStartOf(now, bucket);
-	// Bucket count spans the whole window: 1 day hourly = 24 buckets.
-	const count = days * (bucket === 'hour' ? 24 : 1);
-	const first = new Date(last.getTime() - (count - 1) * step);
+	const first = bucketStartOf(new Date(now.getTime() - days * DAY_MS), bucket);
 	const out: RunSeriesBucket[] = [];
 	for (let t = first.getTime(); t <= last.getTime(); t += step) {
 		out.push(emptySeriesBucket(new Date(t)));

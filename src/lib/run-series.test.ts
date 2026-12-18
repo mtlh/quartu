@@ -87,6 +87,27 @@ describe('computeRunSeries scoping', () => {
 		assert.deepEqual(computeRunSeries([], { now: NOW }).buckets, []);
 		assert.deepEqual(computeRunSeries([run('2026-10-01T09:00:00.000Z')], { now: NOW }).buckets, []);
 	});
+
+	it('keeps a run in the partial leading bucket of the trailing window', () => {
+		const series = computeRunSeries([run('2026-11-16T18:00:00.000Z', 1234)], { now: NOW });
+		assert.deepEqual(
+			series.buckets.map((b) => b.bucketStart),
+			['2026-11-16T00:00:00.000Z']
+		);
+		assert.equal(series.buckets[0]!.runCount, 1);
+		assert.equal(series.buckets[0]!.avgDurationMs, 1234);
+	});
+
+	it('keeps an hourly run between the exact cutoff and the previous bucket boundary', () => {
+		const series = computeRunSeries([run('2026-12-15T12:45:00.000Z', 900)], {
+			now: new Date('2026-12-16T12:30:00.000Z'),
+			days: 1,
+			bucket: 'hour'
+		});
+		assert.equal(series.buckets.length, 1);
+		assert.equal(series.buckets[0]!.bucketStart, '2026-12-15T12:00:00.000Z');
+		assert.equal(series.buckets[0]!.runCount, 1);
+	});
 });
 
 describe('seriesFromAggregateRows scoping', () => {
@@ -113,5 +134,44 @@ describe('seriesFromAggregateRows scoping', () => {
 
 	it('returns no buckets for empty aggregate rows', () => {
 		assert.deepEqual(seriesFromAggregateRows([], { now: NOW }).buckets, []);
+	});
+
+	it('maps aggregate rows in the partial leading day and hour buckets', () => {
+		const day = seriesFromAggregateRows(
+			[
+				{
+					bucket: '2026-11-16T00:00:00.000Z',
+					run_count: 2,
+					success_count: 1,
+					failure_count: 1,
+					exited_count: 2,
+					avg_duration_ms: 1200.4,
+					max_duration_ms: 2000
+				}
+			],
+			{ now: NOW }
+		);
+		assert.equal(day.buckets.length, 1);
+		assert.equal(day.buckets[0]!.bucketStart, '2026-11-16T00:00:00.000Z');
+		assert.equal(day.buckets[0]!.runCount, 2);
+		assert.equal(day.buckets[0]!.successRate, 0.5);
+
+		const hour = seriesFromAggregateRows(
+			[
+				{
+					bucket: '2026-12-15T12:00:00.000Z',
+					run_count: 1,
+					success_count: 1,
+					failure_count: 0,
+					exited_count: 1,
+					avg_duration_ms: 500,
+					max_duration_ms: 500
+				}
+			],
+			{ now: new Date('2026-12-16T12:30:00.000Z'), days: 1, bucket: 'hour' }
+		);
+		assert.equal(hour.buckets.length, 1);
+		assert.equal(hour.buckets[0]!.bucketStart, '2026-12-15T12:00:00.000Z');
+		assert.equal(hour.buckets[0]!.runCount, 1);
 	});
 });
