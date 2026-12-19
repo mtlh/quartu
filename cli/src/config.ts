@@ -26,7 +26,7 @@ const machineConfigSchema = z.object({
 		.string()
 		.trim()
 		.transform((s) => s.replace(/\/+$/, ''))
-		.pipe(z.string().url()),
+		.pipe(z.url()),
 	token: z.string().trim().min(1),
 	machineName: z.string().trim().min(1),
 	cliVersion: z.string().trim().optional()
