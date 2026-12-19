@@ -26,7 +26,9 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm --prefix cli ci
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
@@ -45,7 +47,6 @@ jobs:
 
       - name: Test (CLI)
         run: |
-          npm --prefix cli ci
           npm --prefix cli test
           npm --prefix cli run typecheck
           npm --prefix cli run build
