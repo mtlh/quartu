@@ -1,6 +1,12 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { createHttpJob, getDb, loadJobsPage, validateHttpJob } from '#lib/server/db';
+import {
+	DB_NOT_READY_ERROR,
+	createHttpJob,
+	getDb,
+	loadJobsPage,
+	validateHttpJob
+} from '#lib/server/db';
 import { stringifyValue } from '#lib/text';
 
 export const load: PageServerLoad = async () => {
@@ -10,7 +16,7 @@ export const load: PageServerLoad = async () => {
 export const actions: Actions = {
 	createHttpJob: async ({ request }) => {
 		const db = getDb();
-		if (!db) return fail(503, { error: 'Database not configured — bind D1 first.' });
+		if (!db) return fail(503, { error: DB_NOT_READY_ERROR });
 		const form = await request.formData();
 		// Headers: one "Name: value" per line (values are write-only after this).
 		const headers: Record<string, string> = {};
@@ -40,7 +46,12 @@ export const actions: Actions = {
 		};
 		const v = validateHttpJob(input);
 		if ('error' in v) return fail(400, { error: v.error });
-		const { job, created } = await createHttpJob(db, input, { kind: 'session' });
-		return { success: true, name: job.name, created };
+		try {
+			const { job, created } = await createHttpJob(db, input, { kind: 'session' });
+			return { success: true, name: job.name, created };
+		} catch (err) {
+			console.error('createHttpJob failed:', err);
+			return fail(503, { error: DB_NOT_READY_ERROR });
+		}
 	}
 };

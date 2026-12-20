@@ -31,6 +31,9 @@
 	--btn-bg: #18181b;
 	--btn-bg-hover: #343439;
 	--btn-text: #ffffff;
+	--btn-disabled-bg: #e4e4e7;
+	--btn-disabled-text: #3f3f46;
+	--btn-disabled-border: #71717a;
 
 	font-family:
 		ui-sans-serif,
@@ -63,6 +66,9 @@
 		--btn-bg: #f4f4f5;
 		--btn-bg-hover: #dcdce0;
 		--btn-text: #09090b;
+		--btn-disabled-bg: #27272a;
+		--btn-disabled-text: #a1a1aa;
+		--btn-disabled-border: #71717a;
 
 		color-scheme: dark;
 	}
@@ -89,6 +95,15 @@ body {
 :focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
+}
+
+/* <main> is programmatically focused after client-side navigations and via
+   the skip link; it is a landmark target, not a control, so don't paint the
+   focus ring around the whole content region. Controls inside it keep their
+   own :focus-visible rings. */
+main:focus,
+main:focus-visible {
+	outline: none;
 }
 
 /* Inset ring for scroll containers, whose outline would be clipped. */
@@ -605,6 +620,10 @@ table.jobs time {
 .empty {
 	color: var(--muted);
 	margin: 0;
+}
+
+/* Full-bleed table cards supply the padding for their empty states. */
+.card--table > .empty {
 	padding: 1.25rem;
 }
 
@@ -682,7 +701,7 @@ table.jobs time {
 	transition: background-color 120ms ease;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled):not([aria-disabled='true']) {
 	background: var(--btn-bg-hover);
 }
 
@@ -692,9 +711,20 @@ table.jobs time {
 	border-color: var(--border-strong);
 }
 
-.btn.secondary:hover {
+.btn.secondary:hover:not(:disabled):not([aria-disabled='true']) {
 	background: var(--surface-2);
 	border-color: var(--muted);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'],
+.btn.secondary:disabled,
+.btn.secondary[aria-disabled='true'] {
+	background: var(--btn-disabled-bg);
+	color: var(--btn-disabled-text);
+	border-color: var(--btn-disabled-border);
+	cursor: not-allowed;
+	opacity: 1;
 }
 
 .form-grid {
@@ -1035,5 +1065,9 @@ pre.output {
 
 	.card--table > .hint {
 		padding: 0 1rem 1rem;
+	}
+
+	.card--table > .empty {
+		padding: 1rem;
 	}
 }

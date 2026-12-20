@@ -1,3 +1,4 @@
+import { sortRunsNewestFirst } from './run-order.ts';
 import type { Job, Machine, Run } from './types';
 
 const DEMO_MACHINE_ID = 'demo-machine-1';
@@ -180,7 +181,7 @@ export const demoJobs: Job[] = [
 	}
 ];
 
-export const demoRuns: Run[] = [
+const runs: Run[] = [
 	{
 		id: 'demo-run-1',
 		jobId: 'demo-2',
@@ -214,7 +215,7 @@ export const demoRuns: Run[] = [
 for (let i = 0; i < 14; i++) {
 	const httpDurationMs = 700 + ((i * 137) % 900);
 	const httpStartMins = -((13 - i) * 1440 + 45);
-	demoRuns.push({
+	runs.push({
 		id: `demo-run-http-${i}`,
 		jobId: 'demo-5',
 		jobName: 'status-ping-example',
@@ -229,7 +230,7 @@ for (let i = 0; i < 14; i++) {
 	});
 	const backupDurationMs = (10 + ((i * 3) % 11)) * 60_000;
 	const backupStartMins = -((13 - i) * 1440 + 180);
-	demoRuns.push({
+	runs.push({
 		id: `demo-run-backup-${i}`,
 		jobId: 'demo-1',
 		jobName: DEMO_BACKUP_JOB,
@@ -243,3 +244,6 @@ for (let i = 0; i < 14; i++) {
 		httpStatusCode: null
 	});
 }
+
+/** Demo runs newest-first, matching the live `ORDER BY started_at DESC` query. */
+export const demoRuns: Run[] = sortRunsNewestFirst(runs);

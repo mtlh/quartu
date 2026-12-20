@@ -2,20 +2,11 @@
 	import { resolve } from '$app/paths';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import { jobCommandSummary } from '#lib/job-presentation';
 	import type { Job } from '#lib/types';
 
 	let { jobs, caption = 'Jobs' }: { jobs: Job[]; caption?: string } = $props();
 	const hintId = $props.id();
-
-	const command = (job: Job): string =>
-		job.target === 'http' && job.url
-			? `${job.method} ${job.url}${job.bodySet ? ' · body set' : ''}`
-			: (job.url ??
-				(job.command
-					? job.command
-					: job.commandFingerprint
-						? `command withheld · sha256:${job.commandFingerprint.slice(0, 8)}…`
-						: 'command withheld — local only'));
 </script>
 
 {#if jobs.length === 0}
@@ -60,7 +51,7 @@
 					<tr>
 						<td>
 							<a href={resolve('/jobs/[id]', { id: job.id })}>{job.name}</a>
-							<span class="job-command mono">{command(job)}</span>
+							<span class="job-command mono">{jobCommandSummary(job)}</span>
 						</td>
 						<td class="mono">
 							<span class="job-cron">

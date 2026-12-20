@@ -1,6 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { getDb, loadJobPage, setJobEnabled } from '#lib/server/db';
+import { DB_NOT_READY_ERROR, getDb, loadJobPage, setJobEnabled } from '#lib/server/db';
 import { nextRuns } from '#lib/cron';
 import { stringifyValue } from '#lib/text';
 
@@ -23,8 +23,13 @@ export const actions: Actions = {
 	toggle: async ({ request, params }) => {
 		const form = await request.formData();
 		const enabled = stringifyValue(form.get('enabled')) === 'true';
-		await setJobEnabled(getDb(), params.id, enabled, { kind: 'session' });
-		return { success: true };
+		try {
+			await setJobEnabled(getDb(), params.id, enabled, { kind: 'session' });
+			return { success: true };
+		} catch (err) {
+			console.error('setJobEnabled failed:', err);
+			return fail(503, { error: DB_NOT_READY_ERROR });
+		}
 	},
 	noop: () => fail(400, { error: 'noop' })
 };
