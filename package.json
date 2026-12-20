@@ -19,7 +19,7 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "wrangler types --include-main-module false && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "node --test src/lib/cron.test.ts src/lib/run-series.test.ts src/lib/status-code.test.ts src/lib/format.test.ts src/lib/run-stats.test.ts src/lib/server/auth.test.ts src/lib/server/sync-input.test.ts src/lib/telemetry.test.ts",
+		"test": "node --test src/lib/cron.test.ts src/lib/run-series.test.ts src/lib/status-code.test.ts src/lib/format.test.ts src/lib/run-stats.test.ts src/lib/job-presentation.test.ts src/lib/run-order.test.ts src/lib/server/auth.test.ts src/lib/server/sync-input.test.ts src/lib/telemetry.test.ts",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"lighthouse:audit": "node scripts/lighthouse-audit.mjs",
