@@ -5,6 +5,7 @@
 	import type { Job } from '#lib/types';
 
 	let { jobs, caption = 'Jobs' }: { jobs: Job[]; caption?: string } = $props();
+	const hintId = $props.id();
 
 	const command = (job: Job): string =>
 		job.target === 'http' && job.url
@@ -20,12 +21,21 @@
 {#if jobs.length === 0}
 	<p class="empty">No jobs here yet.</p>
 {:else}
+	<p class="table-scroll-hint" id={hintId}>
+		Scroll sideways to see all columns <span aria-hidden="true">→</span>
+	</p>
 	<!-- Scrollable regions must be keyboard-focusable. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="table-wrap" tabindex="0" role="region" aria-label={`${caption} table`}>
+	<div
+		class="table-wrap"
+		tabindex="0"
+		role="region"
+		aria-label={`${caption} table`}
+		aria-describedby={hintId}
+	>
 		<table class="jobs">
 			<!-- Column widths for table-layout: fixed (see app.css). Status
-			     keeps ≥14% so its nowrap badge fits at the 42rem minimum. -->
+			     keeps ≥14% so its nowrap badge fits at the 58rem minimum. -->
 			<colgroup class="cg-jobtable">
 				<col />
 				<col />

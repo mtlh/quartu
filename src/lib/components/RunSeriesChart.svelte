@@ -17,6 +17,7 @@
 	}: { series: RunSeries; runs: Run[]; durationLabel?: string } = $props();
 
 	const W = 720;
+	const hintId = $props.id();
 	const H = 190;
 	const PAD = { top: 12, right: 12, bottom: 28, left: 62 };
 	const plotW = W - PAD.left - PAD.right;
@@ -265,9 +266,18 @@
 
 	<details>
 		<summary>Chart data (table)</summary>
+		<p class="table-scroll-hint" id={hintId}>
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Run series data">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Run series data"
+			aria-describedby={hintId}
+		>
 			<table class="jobs">
 				<colgroup class="cg-series">
 					<col /><col /><col /><col /><col />

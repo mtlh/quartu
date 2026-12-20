@@ -118,9 +118,18 @@
 	</form>
 
 	{#if data.tokens.length > 0}
+		<p class="table-scroll-hint" id="tokens-scroll-hint">
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens table">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Machine tokens table"
+			aria-describedby="tokens-scroll-hint"
+		>
 			<table class="jobs jobs--spaced">
 				<colgroup class="cg-tokens">
 					<col /><col /><col />
@@ -178,9 +187,18 @@
 	{#if data.auditEvents.length === 0}
 		<p class="empty">No audit events recorded yet.</p>
 	{:else}
+		<p class="table-scroll-hint" id="audit-scroll-hint">
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events table">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Audit events table"
+			aria-describedby="audit-scroll-hint"
+		>
 			<table class="jobs">
 				<colgroup class="cg-audit">
 					<col /><col /><col /><col />

@@ -161,9 +161,18 @@
 			run each time the cron worker fires them.
 		</p>
 	{:else}
+		<p class="table-scroll-hint" id="history-scroll-hint">
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history table">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Run history table"
+			aria-describedby="history-scroll-hint"
+		>
 			<table class="jobs">
 				<colgroup class="cg-history">
 					<col /><col /><col /><col /><col />

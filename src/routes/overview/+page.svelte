@@ -70,9 +70,18 @@
 			No machines registered. Create a token in Settings, then run <code>quartu init</code> on a machine.
 		</p>
 	{:else}
+		<p class="table-scroll-hint" id="machines-scroll-hint">
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machines table">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Machines table"
+			aria-describedby="machines-scroll-hint"
+		>
 			<table class="jobs">
 				<colgroup class="cg-machines">
 					<col /><col /><col /><col /><col />

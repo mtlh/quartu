@@ -21,9 +21,18 @@
 	{#if data.runs.length === 0}
 		<p class="empty">No runs yet.</p>
 	{:else}
+		<p class="table-scroll-hint" id="runs-scroll-hint">
+			Scroll sideways to see all columns <span aria-hidden="true">→</span>
+		</p>
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Runs table">
+		<div
+			class="table-wrap"
+			tabindex="0"
+			role="region"
+			aria-label="Runs table"
+			aria-describedby="runs-scroll-hint"
+		>
 			<table class="jobs">
 				<colgroup class="cg-runs">
 					<col /><col /><col /><col /><col />
