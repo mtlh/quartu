@@ -4,10 +4,15 @@ const dateTime = new Intl.DateTimeFormat('en-GB', {
 	year: 'numeric',
 	hour: '2-digit',
 	minute: '2-digit',
-	hourCycle: 'h23'
+	hourCycle: 'h23',
+	timeZone: 'UTC',
+	timeZoneName: 'short'
 });
 
-/** Short, fixed-format date-time (e.g. “15 Dec 2026, 17:36”) for tables and lists. */
+/**
+ * Short, fixed-format UTC date-time (e.g. “15 Dec 2026, 17:36 UTC”) for tables
+ * and lists. The timezone is pinned so SSR and hydration render identically.
+ */
 export function formatDateTime(value: string | null | undefined): string {
 	if (!value) return '—';
 	const date = new Date(value);

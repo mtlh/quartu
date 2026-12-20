@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from './format.ts';
 
@@ -13,10 +14,20 @@ describe('formatDateTime', () => {
 		assert.equal(formatDateTime('not-a-date'), 'not-a-date');
 	});
 
-	it('formats a valid ISO instant (locale day/month/year + time)', () => {
-		const out = formatDateTime('2026-12-15T17:36:00Z');
-		assert.match(out, /15 Dec 2026/);
-		assert.match(out, /17:36|16:36|18:36/); // time-of-day follows the runtime zone
+	it('formats a valid ISO instant in UTC with an explicit zone', () => {
+		assert.equal(formatDateTime('2026-12-15T17:36:00Z'), '15 Dec 2026, 17:36 UTC');
+		assert.equal(formatDateTime('2026-12-20T00:57:00Z'), '20 Dec 2026, 00:57 UTC');
+	});
+
+	it('is independent of the runtime timezone (SSR/hydration parity)', () => {
+		const formatUrl = new URL('./format.ts', import.meta.url).href;
+		const script = `import { formatDateTime } from ${JSON.stringify(formatUrl)}; process.stdout.write(formatDateTime('2026-12-15T17:36:00Z'));`;
+		const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+			env: { ...process.env, TZ: 'America/New_York' },
+			encoding: 'utf8'
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout, '15 Dec 2026, 17:36 UTC');
 	});
 });
 
