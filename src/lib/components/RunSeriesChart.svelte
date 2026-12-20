@@ -135,132 +135,141 @@
 		<p class="empty">No durations recorded yet.</p>
 	{:else}
 		<h3>{durationLabel} over time</h3>
-		<svg
-			class="run-chart"
-			viewBox="0 0 {W} {H}"
-			role="img"
-			aria-label="{durationLabel} per run over {windowPhrase}. Max {formatDurationMs(maxDuration)}."
-		>
-			{#each [0, 0.5, 1] as f (f)}
-				<line
-					class="chart-grid"
-					x1={PAD.left}
-					x2={W - PAD.right}
-					y1={yForDuration(maxDuration * f)}
-					y2={yForDuration(maxDuration * f)}
-				/>
-				<text
-					class="chart-label"
-					x={PAD.left - 6}
-					y={yForDuration(maxDuration * f) + 3}
-					text-anchor="end"
-				>
-					{formatDurationMs(maxDuration * f)}
-				</text>
-			{/each}
-			{#if avgDuration !== null}
-				<line
-					class="chart-avg"
-					x1={PAD.left}
-					x2={W - PAD.right}
-					y1={yForDuration(avgDuration)}
-					y2={yForDuration(avgDuration)}
-				>
-					<title>Average {formatDurationMs(avgDuration)}</title>
-				</line>
-			{/if}
-			{#if durationPolyline}
-				<polyline class="chart-line" points={durationPolyline} />
-			{/if}
-			{#each durationPoints as p (p.run.id)}
-				<circle
-					class="chart-point"
-					cx={xForTime(p.t)}
-					cy={yForDuration(p.run.durationMs ?? 0)}
-					r="3"
-				>
-					<title>
-						{formatDateTime(p.run.startedAt)} — {formatDurationMs(p.run.durationMs)} (exit {p.run
-							.exitCode ?? '—'})
-					</title>
-				</circle>
-			{/each}
-			{#if durationPoints.length > 0}
-				{#if durationPoints[0].t === durationPoints[durationPoints.length - 1].t}
+		<!-- On narrow screens the SVG keeps a readable minimum width and scrolls inside this keyboard-focusable region instead of shrinking labels and points into illegibility. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="chart-wrap" tabindex="0" role="region" aria-label="{durationLabel} over time chart">
+			<svg
+				class="run-chart"
+				viewBox="0 0 {W} {H}"
+				role="img"
+				aria-label="{durationLabel} per run over {windowPhrase}. Max {formatDurationMs(
+					maxDuration
+				)}."
+			>
+				{#each [0, 0.5, 1] as f (f)}
+					<line
+						class="chart-grid"
+						x1={PAD.left}
+						x2={W - PAD.right}
+						y1={yForDuration(maxDuration * f)}
+						y2={yForDuration(maxDuration * f)}
+					/>
 					<text
 						class="chart-label"
-						x={xForTime(durationPoints[0].t)}
-						y={H - 8}
-						text-anchor="middle"
+						x={PAD.left - 6}
+						y={yForDuration(maxDuration * f) + 3}
+						text-anchor="end"
 					>
-						{fmtPointTime(durationPoints[0].t)}
+						{formatDurationMs(maxDuration * f)}
 					</text>
-				{:else}
-					<text class="chart-label" x={PAD.left} y={H - 8}>
-						{fmtPointTime(durationPoints[0].t)}
-					</text>
-					<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-						{fmtPointTime(durationPoints[durationPoints.length - 1].t)}
-					</text>
+				{/each}
+				{#if avgDuration !== null}
+					<line
+						class="chart-avg"
+						x1={PAD.left}
+						x2={W - PAD.right}
+						y1={yForDuration(avgDuration)}
+						y2={yForDuration(avgDuration)}
+					>
+						<title>Average {formatDurationMs(avgDuration)}</title>
+					</line>
 				{/if}
-			{/if}
-		</svg>
+				{#if durationPolyline}
+					<polyline class="chart-line" points={durationPolyline} />
+				{/if}
+				{#each durationPoints as p (p.run.id)}
+					<circle
+						class="chart-point"
+						cx={xForTime(p.t)}
+						cy={yForDuration(p.run.durationMs ?? 0)}
+						r="4"
+					>
+						<title>
+							{formatDateTime(p.run.startedAt)} — {formatDurationMs(p.run.durationMs)} (exit {p.run
+								.exitCode ?? '—'})
+						</title>
+					</circle>
+				{/each}
+				{#if durationPoints.length > 0}
+					{#if durationPoints[0].t === durationPoints[durationPoints.length - 1].t}
+						<text
+							class="chart-label"
+							x={xForTime(durationPoints[0].t)}
+							y={H - 8}
+							text-anchor="middle"
+						>
+							{fmtPointTime(durationPoints[0].t)}
+						</text>
+					{:else}
+						<text class="chart-label" x={PAD.left} y={H - 8}>
+							{fmtPointTime(durationPoints[0].t)}
+						</text>
+						<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
+							{fmtPointTime(durationPoints[durationPoints.length - 1].t)}
+						</text>
+					{/if}
+				{/if}
+			</svg>
+		</div>
 	{/if}
 
 	<h3>Success rate per {series.bucket === 'hour' ? 'hour' : 'day'}</h3>
 	{#if successSegments.length === 0}
 		<p class="empty">No completed runs recorded yet.</p>
 	{:else}
-		<svg
-			class="run-chart"
-			viewBox="0 0 {W} {H}"
-			role="img"
-			aria-label="Success rate per {series.bucket} over {windowPhrase}."
-		>
-			{#each [0, 0.5, 1] as f (f)}
-				<line
-					class="chart-grid"
-					x1={PAD.left}
-					x2={W - PAD.right}
-					y1={yForRate(f)}
-					y2={yForRate(f)}
-				/>
-				<text class="chart-label" x={PAD.left - 6} y={yForRate(f) + 3} text-anchor="end">
-					{Math.round(f * 100)}%
-				</text>
-			{/each}
-			{#each successSegments as seg, si (si)}
-				{#if seg.length > 1}
-					<polyline
-						class="chart-line chart-line--success"
-						points={seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="chart-wrap" tabindex="0" role="region" aria-label="Success rate chart">
+			<svg
+				class="run-chart"
+				viewBox="0 0 {W} {H}"
+				role="img"
+				aria-label="Success rate per {series.bucket} over {windowPhrase}."
+			>
+				{#each [0, 0.5, 1] as f (f)}
+					<line
+						class="chart-grid"
+						x1={PAD.left}
+						x2={W - PAD.right}
+						y1={yForRate(f)}
+						y2={yForRate(f)}
 					/>
-				{/if}
-				{#each seg as p (p.bucket.bucketStart)}
-					<circle
-						class="chart-point"
-						class:chart-point--failed={p.bucket.successRate !== null && p.bucket.successRate < 1}
-						cx={p.x}
-						cy={p.y}
-						r="3"
-					>
-						<title>
-							{fmtBucket(p.bucket)} — {formatPercent(p.bucket.successRate)} ({p.bucket
-								.successCount}/
-							{p.bucket.successCount + p.bucket.failureCount} succeeded)
-						</title>
-					</circle>
+					<text class="chart-label" x={PAD.left - 6} y={yForRate(f) + 3} text-anchor="end">
+						{Math.round(f * 100)}%
+					</text>
 				{/each}
-			{/each}
-			{#if scopedBuckets.length > 0}
-				<text class="chart-label" x={PAD.left} y={H - 8}>
-					{fmtBucket(scopedBuckets[0])}
-				</text>
-				<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
-					{fmtBucket(scopedBuckets[scopedBuckets.length - 1])}
-				</text>
-			{/if}
-		</svg>
+				{#each successSegments as seg, si (si)}
+					{#if seg.length > 1}
+						<polyline
+							class="chart-line chart-line--success"
+							points={seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+						/>
+					{/if}
+					{#each seg as p (p.bucket.bucketStart)}
+						<circle
+							class="chart-point"
+							class:chart-point--failed={p.bucket.successRate !== null && p.bucket.successRate < 1}
+							cx={p.x}
+							cy={p.y}
+							r="4"
+						>
+							<title>
+								{fmtBucket(p.bucket)} — {formatPercent(p.bucket.successRate)} ({p.bucket
+									.successCount}/
+								{p.bucket.successCount + p.bucket.failureCount} succeeded)
+							</title>
+						</circle>
+					{/each}
+				{/each}
+				{#if scopedBuckets.length > 0}
+					<text class="chart-label" x={PAD.left} y={H - 8}>
+						{fmtBucket(scopedBuckets[0])}
+					</text>
+					<text class="chart-label" x={W - PAD.right} y={H - 8} text-anchor="end">
+						{fmtBucket(scopedBuckets[scopedBuckets.length - 1])}
+					</text>
+				{/if}
+			</svg>
+		</div>
 	{/if}
 
 	<details>
@@ -303,8 +312,19 @@
 </div>
 
 <style>
+	.chart-wrap {
+		overflow-x: auto;
+		max-width: 100%;
+	}
+	/* Inset ring for the scroll container, whose outline would be clipped. */
+	.chart-wrap:focus-visible {
+		outline-offset: -2px;
+	}
 	.run-chart {
 		width: 100%;
+		/* Below this width the 720-unit viewBox would scale labels and points
+		   below legible sizes; keep 1:1 physical sizes and scroll instead. */
+		min-width: 720px;
 		height: auto;
 		display: block;
 	}
@@ -314,7 +334,7 @@
 	}
 	.run-chart :global(.chart-label) {
 		fill: var(--muted);
-		font-size: 11px;
+		font-size: 12px;
 	}
 	.run-chart :global(.chart-line) {
 		fill: none;
