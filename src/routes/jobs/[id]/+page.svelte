@@ -140,7 +140,8 @@
 	<h2 id="run-history">Run history</h2>
 	{#if data.runs.length === 0}
 		<p class="empty">
-			No runs recorded yet. Runs are reported by <code>quartu run</code> (Phase 3) or Phase 4 cloud execution.
+			No runs recorded yet. Local runs are reported by <code>quartu run</code>; HTTP jobs record a
+			run each time the cron worker fires them.
 		</p>
 	{:else}
 		<!-- Scrollable regions must be keyboard-focusable. -->

@@ -175,9 +175,7 @@
 						<option value="DELETE">DELETE</option>
 						<option value="HEAD">HEAD</option>
 					</select>
-					<span class="field-help" id="job-method-help">
-						Default GET (a plain fetch, as before).
-					</span>
+					<span class="field-help" id="job-method-help"> Default GET: a plain fetch. </span>
 				</div>
 				<div class="field field--expected-status">
 					<label for="job-expected-status">
