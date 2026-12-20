@@ -527,6 +527,11 @@ table.jobs colgroup.cg-audit col:nth-child(4) {
 }
 
 table.jobs a {
+	/* WCAG 2.2 AA 2.5.8: keep job links at least 24x24 CSS px. */
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+	min-width: 24px;
 	color: var(--text);
 	font-weight: 600;
 	text-decoration: none;

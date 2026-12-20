@@ -22,7 +22,7 @@
 {:else}
 	<!-- Scrollable regions must be keyboard-focusable. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="table-wrap" tabindex="0" role="region" aria-label={caption}>
+	<div class="table-wrap" tabindex="0" role="region" aria-label={`${caption} table`}>
 		<table class="jobs">
 			<!-- Column widths for table-layout: fixed (see app.css). Status
 			     keeps ≥14% so its nowrap badge fits at the 42rem minimum. -->
