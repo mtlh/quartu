@@ -261,6 +261,7 @@ h1.page-title {
 	letter-spacing: -0.02em;
 	line-height: 1.2;
 	margin: 0 0 0.35rem;
+	overflow-wrap: anywhere;
 }
 
 .subtitle {
@@ -984,6 +985,10 @@ pre.output {
 
 	.card {
 		padding: 1rem;
+	}
+
+	.card--table {
+		padding: 0;
 	}
 
 	.card--table > h2 {
