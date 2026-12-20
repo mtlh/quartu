@@ -379,10 +379,19 @@ h1.page-title {
 	overflow-x: auto;
 }
 
-/* Narrow screens show this above every table that may scroll sideways.
-   It is a real element (not a CSS pseudo-element) so it can be linked to
-   the focusable region with aria-describedby. Hidden on wide screens,
-   where the table fits without horizontal scrolling. */
+/* Every table sits in this inline-size container so the hint below can
+   match real horizontal overflow (table min-width 58rem) instead of a
+   viewport breakpoint that varies with card padding. */
+.table-scroll {
+	container-type: inline-size;
+}
+
+/* Shown above the table only while its 58rem minimum overflows this
+   container. It is a real element (not a CSS pseudo-element) so the
+   focusable region can reference it with aria-describedby; the scroll
+   action only adds that attribute while the region actually overflows, and
+   the hint is display:none otherwise so it stays out of the accessibility
+   tree on desktop. */
 .table-scroll-hint {
 	display: none;
 	margin: 0;
@@ -391,19 +400,19 @@ h1.page-title {
 	line-height: 1.4;
 }
 
-@media (max-width: 63.5rem) {
+@container (width < 58rem) {
 	.table-scroll-hint {
 		display: block;
 		margin-bottom: 0.5rem;
 	}
 
-	.card--table > .table-scroll-hint {
+	.card--table .table-scroll-hint {
 		padding: 0 1.25rem;
 	}
 }
 
 @media (max-width: 40rem) {
-	.card--table > .table-scroll-hint {
+	.card--table .table-scroll-hint {
 		padding: 0 1rem;
 	}
 }
@@ -581,6 +590,12 @@ table.jobs a {
 	align-items: center;
 	min-height: 24px;
 	min-width: 24px;
+	/* The link is a flex container, so its text is an anonymous flex item
+	   whose min-content width would otherwise keep an unbroken name from
+	   wrapping (and widen the scroll region). anywhere permits wrapping
+	   long names inside the fixed column while names that fit stay intact. */
+	max-width: 100%;
+	overflow-wrap: anywhere;
 	color: var(--text);
 	font-weight: 600;
 	text-decoration: none;
