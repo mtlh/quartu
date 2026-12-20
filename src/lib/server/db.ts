@@ -387,7 +387,6 @@ export interface DashboardData {
 	machines: Machine[];
 	/** Trailing-30-day aggregates (see getRunStats); zeroed in demo when no runs fall in-window. */
 	overviewStats: RunStats;
-	jobStats: Record<string, RunStats>;
 	/**
 	 * Gap-filled daily series for the trailing 30 days (global on list pages,
 	 * the requested job's on /jobs/[id]). Feeds the run-history graphs.
@@ -424,7 +423,9 @@ export async function loadDashboard(
 			target === 'cloud' ? ['cloud', 'http'] : target === 'local' ? ['local'] : undefined;
 		// Start every child query inside the parent span so the per-operation
 		// spans nest under load_dashboard; the reads still run concurrently.
-		const [jobs, runs, machines, overviewStats, jobStats, series] = (await withSpan(
+		const [jobs, runs, machines, overviewStats, series] = await withSpan<
+			[Job[], Run[], Machine[], RunStats, RunSeries]
+		>(
 			'quartu.db.load_dashboard',
 			{
 				'db.system': 'd1',
@@ -440,13 +441,12 @@ export async function loadDashboard(
 					// Stats are independent reads too; a no-runs DB yields zeroes
 					// via the aggregate fallbacks rather than failing the page.
 					getRunStats(db).catch(() => emptyRunStats(STATS_WINDOW_DAYS)),
-					listJobRunStats(db).catch(() => ({})),
 					getRunSeries(db, { jobId }).catch(() => emptyRunSeries())
 				])
-		)) as [Job[], Run[], Machine[], RunStats, Record<string, RunStats>, RunSeries];
+		);
 		// Empty live DB is a valid state (fresh install / wiped): show it empty.
 		// Demo data is only for "no DB bound" or (logged) DB errors above.
-		return { mode: 'live', jobs, runs, machines, overviewStats, jobStats, series };
+		return { mode: 'live', jobs, runs, machines, overviewStats, series };
 	} catch (err) {
 		console.error('loadDashboard failed, falling back to demo data:', err);
 		return demoData(target, jobId);
@@ -457,18 +457,12 @@ function demoData(target?: string, jobId?: string): DashboardData {
 	const jobs = demoJobs.filter((j) =>
 		target === 'cloud' ? j.target !== 'local' : target === 'local' ? j.target === 'local' : true
 	);
-	const jobStats: Record<string, RunStats> = {};
-	for (const r of demoRuns) {
-		if (!Object.hasOwn(jobStats, r.jobId))
-			jobStats[r.jobId] = computeRunStats(demoRuns.filter((x) => x.jobId === r.jobId));
-	}
 	return {
 		mode: 'demo',
 		jobs,
 		runs: jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns,
 		machines: demoMachines,
 		overviewStats: computeRunStats(demoRuns),
-		jobStats,
 		series: computeRunSeries(jobId ? demoRuns.filter((r) => r.jobId === jobId) : demoRuns)
 	};
 }
