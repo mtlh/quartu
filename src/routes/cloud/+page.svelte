@@ -1,10 +1,44 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { tick } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
+
+	let submitting = $state(false);
+	let createDetails = $state<HTMLDetailsElement | null>(null);
+	let successBanner = $state<HTMLElement | null>(null);
+	let errorBanner = $state<HTMLElement | null>(null);
+
+	const createHttpJob: SubmitFunction = ({ cancel }) => {
+		if (submitting) {
+			cancel();
+			return;
+		}
+		submitting = true;
+		return async ({ result, update }) => {
+			try {
+				await update();
+				if (result.type === 'failure' || result.type === 'error') {
+					if (createDetails) createDetails.open = true;
+				}
+				await tick();
+				if (result.type === 'failure' || result.type === 'error') {
+					if (errorBanner) {
+						errorBanner.focus({ preventScroll: true });
+						errorBanner.scrollIntoView({ block: 'center' });
+					}
+				} else if (successBanner) {
+					successBanner.focus({ preventScroll: true });
+					successBanner.scrollIntoView({ block: 'center' });
+				}
+			} finally {
+				submitting = false;
+			}
+		};
+	};
 </script>
 
 <svelte:head>
@@ -20,9 +54,11 @@
 
 <DemoBanner mode={data.mode} />
 
-{#if form?.error}<p class="banner" role="alert">{form.error}</p>{/if}
+{#if form?.error}
+	<p class="banner" role="alert" tabindex="-1" bind:this={errorBanner}>{form.error}</p>
+{/if}
 {#if form?.success}
-	<p class="banner" role="status">
+	<p class="banner" role="status" tabindex="-1" bind:this={successBanner}>
 		{form.created ? 'Created' : 'Updated'} HTTP job <strong>{form.name}</strong> (same-name jobs are updated,
 		not duplicated).
 	</p>
@@ -31,7 +67,7 @@
 <!-- Create form is behind a native <details> toggle: the page opens
 	     straight on the cron list, and a failed submit re-opens it. The
 	     form itself is enhanced (no full-page reload) when JS is available. -->
-<details class="create-details" open={!!form?.error}>
+<details class="create-details" open={!!form?.error} bind:this={createDetails}>
 	<!-- No aria-label: the accessible name must contain the visible text
 	     ("Cloud jobs + New HTTP job"), or voice-control users cannot
 	     match it by speaking the visible text (WCAG 2.5.3;
@@ -49,7 +85,8 @@
 		method="POST"
 		action="?/createHttpJob"
 		aria-labelledby="new-http-job"
-		use:enhance
+		use:enhance={createHttpJob}
+		aria-busy={submitting}
 	>
 		<h2 id="new-http-job">New HTTP job</h2>
 		<div class="form-group">
@@ -262,7 +299,9 @@
 				an expected status is set, non-2xx/3xx responses count as failures, as do bodies not
 				starting with the expected prefix.
 			</p>
-			<button class="btn" type="submit">Create HTTP job</button>
+			<button class="btn" type="submit" disabled={submitting}>
+				{submitting ? 'Creating…' : 'Create HTTP job'}
+			</button>
 		</div>
 	</form>
 </details>
