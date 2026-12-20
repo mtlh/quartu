@@ -5,6 +5,7 @@
 	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
+	import { jobCommandDetail, jobCommandLabel } from '#lib/job-presentation';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -56,14 +57,9 @@
 		<dd class="mono">
 			{job.cronExpr ?? job.nativeSchedule ?? '—'} <span class="muted">({job.timezone})</span>
 		</dd>
-		<dt>Command</dt>
+		<dt>{jobCommandLabel(job)}</dt>
 		<dd class="mono">
-			{job.url ??
-				(job.command
-					? job.command
-					: job.commandFingerprint
-						? `withheld on ${job.machineName ?? 'your machine'} · sha256:${job.commandFingerprint.slice(0, 8)}… (fingerprint only — the command itself never leaves that machine)`
-						: 'Withheld — local commands are never synced to Quartu')}
+			{jobCommandDetail(job)}
 		</dd>
 		{#if job.target === 'http'}
 			<dt>Method</dt>
