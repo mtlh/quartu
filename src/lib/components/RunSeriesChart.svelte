@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import { DAY_MS, scopeSeriesBucketsToData, seriesBucketMs } from '#lib/run-series';
+	import { scrollAffordance } from '#lib/scroll-affordance';
 	import type { RunSeries, RunSeriesBucket } from '#lib/run-series';
 	import type { Run } from '#lib/types';
 
@@ -17,6 +18,7 @@
 	}: { series: RunSeries; runs: Run[]; durationLabel?: string } = $props();
 
 	const W = 720;
+	const hintId = $props.id();
 	const H = 190;
 	const PAD = { top: 12, right: 12, bottom: 28, left: 62 };
 	const plotW = W - PAD.left - PAD.right;
@@ -274,39 +276,42 @@
 
 	<details>
 		<summary>Chart data (table)</summary>
-		<!-- Scrollable regions must be keyboard-focusable. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Run series data">
-			<table class="jobs">
-				<colgroup class="cg-series">
-					<col /><col /><col /><col /><col />
-				</colgroup>
-				<caption class="visually-hidden">
-					Runs per {series.bucket} over {windowPhrase}
-				</caption>
-				<thead>
-					<tr>
-						<th scope="col">{series.bucket === 'hour' ? 'Hour' : 'Day'}</th>
-						<th scope="col">Runs</th>
-						<th scope="col">Success</th>
-						<th scope="col">Avg duration</th>
-						<th scope="col">Max duration</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each scopedBuckets as b (b.bucketStart)}
+		<div class="table-scroll" use:scrollAffordance>
+			<p class="table-scroll-hint" id={hintId}>Scroll sideways to see all columns</p>
+			<!-- Scrollable regions must be keyboard-focusable. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-wrap" tabindex="0" role="region" aria-label="Run series data">
+				<table class="jobs">
+					<colgroup class="cg-series">
+						<col /><col /><col /><col /><col />
+					</colgroup>
+					<caption class="visually-hidden">
+						Runs per {series.bucket} over {windowPhrase}
+					</caption>
+					<thead>
 						<tr>
-							<td>
-								<time datetime={dateTimeAttr(b.bucketStart)}>{fmtBucket(b)}</time>
-							</td>
-							<td>{b.runCount}</td>
-							<td>{formatPercent(b.successRate)}</td>
-							<td class="mono">{formatDurationMs(b.avgDurationMs)}</td>
-							<td class="mono">{formatDurationMs(b.maxDurationMs)}</td>
+							<th scope="col">{series.bucket === 'hour' ? 'Hour' : 'Day'}</th>
+							<th scope="col">Runs</th>
+							<th scope="col">Success</th>
+							<th scope="col">Avg duration</th>
+							<th scope="col">Max duration</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each scopedBuckets as b (b.bucketStart)}
+							<tr>
+								<td>
+									<time datetime={dateTimeAttr(b.bucketStart)}>{fmtBucket(b)}</time>
+								</td>
+								<td>{b.runCount}</td>
+								<td>{formatPercent(b.successRate)}</td>
+								<td class="mono">{formatDurationMs(b.avgDurationMs)}</td>
+								<td class="mono">{formatDurationMs(b.maxDurationMs)}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	</details>
 </div>

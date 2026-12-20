@@ -3,6 +3,7 @@
 	import JobTable from '#lib/components/JobTable.svelte';
 	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
+	import { scrollAffordance } from '#lib/scroll-affordance';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -70,45 +71,50 @@
 			No machines registered. Create a token in Settings, then run <code>quartu init</code> on a machine.
 		</p>
 	{:else}
-		<!-- Scrollable regions must be keyboard-focusable. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machines table">
-			<table class="jobs">
-				<colgroup class="cg-machines">
-					<col /><col /><col /><col /><col />
-				</colgroup>
-				<caption class="visually-hidden">Machines</caption>
-				<thead>
-					<tr>
-						<th scope="col">Machine</th>
-						<th scope="col">OS</th>
-						<th scope="col">CLI</th>
-						<th scope="col">Last seen</th>
-						<th scope="col">Status</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.machines as m (m.id)}
+		<div class="table-scroll" use:scrollAffordance>
+			<p class="table-scroll-hint" id="machines-scroll-hint">Scroll sideways to see all columns</p>
+			<!-- Scrollable regions must be keyboard-focusable. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-wrap" tabindex="0" role="region" aria-label="Machines table">
+				<table class="jobs">
+					<colgroup class="cg-machines">
+						<col /><col /><col /><col /><col />
+					</colgroup>
+					<caption class="visually-hidden">Machines</caption>
+					<thead>
 						<tr>
-							<td>{m.name}</td>
-							<td class="mono">{m.os || '—'}</td>
-							<td class="mono">{m.cliVersion || '—'}</td>
-							<td>
-								{#if m.lastSeenAt}
-									<time datetime={dateTimeAttr(m.lastSeenAt)}>{formatDateTime(m.lastSeenAt)}</time>
-								{:else}
-									never
-								{/if}
-							</td>
-							<td>
-								<span class="badge {m.online ? 'ok' : 'off'}">
-									{m.online ? 'online' : 'offline'}
-								</span>
-							</td>
+							<th scope="col">Machine</th>
+							<th scope="col">OS</th>
+							<th scope="col">CLI</th>
+							<th scope="col">Last seen</th>
+							<th scope="col">Status</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each data.machines as m (m.id)}
+							<tr>
+								<td>{m.name}</td>
+								<td class="mono">{m.os || '—'}</td>
+								<td class="mono">{m.cliVersion || '—'}</td>
+								<td>
+									{#if m.lastSeenAt}
+										<time datetime={dateTimeAttr(m.lastSeenAt)}>
+											{formatDateTime(m.lastSeenAt)}
+										</time>
+									{:else}
+										never
+									{/if}
+								</td>
+								<td>
+									<span class="badge {m.online ? 'ok' : 'off'}">
+										{m.online ? 'online' : 'offline'}
+									</span>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 </section>

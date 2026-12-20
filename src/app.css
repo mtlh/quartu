@@ -379,6 +379,44 @@ h1.page-title {
 	overflow-x: auto;
 }
 
+/* Every table sits in this inline-size container so the hint below can
+   match real horizontal overflow (table min-width 58rem) instead of a
+   viewport breakpoint that varies with card padding. */
+.table-scroll {
+	container-type: inline-size;
+}
+
+/* Shown above the table only while its 58rem minimum overflows this
+   container. It is a real element (not a CSS pseudo-element) so the
+   focusable region can reference it with aria-describedby; the scroll
+   action only adds that attribute while the region actually overflows, and
+   the hint is display:none otherwise so it stays out of the accessibility
+   tree on desktop. */
+.table-scroll-hint {
+	display: none;
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.8rem;
+	line-height: 1.4;
+}
+
+@container (width < 58rem) {
+	.table-scroll-hint {
+		display: block;
+		margin-bottom: 0.5rem;
+	}
+
+	.card--table .table-scroll-hint {
+		padding: 0 1.25rem;
+	}
+}
+
+@media (max-width: 40rem) {
+	.card--table .table-scroll-hint {
+		padding: 0 1rem;
+	}
+}
+
 .jobs--spaced {
 	margin-top: 1rem;
 }
@@ -392,7 +430,10 @@ table.jobs {
 	   colgroup — without one, widths come from the header text. */
 	table-layout: fixed;
 	width: 100%;
-	min-width: 42rem;
+	/* Wide enough that normal job names, timezones, dates and badges fit
+	   their columns on one line; the table scrolls inside .table-wrap on
+	   narrower viewports instead of breaking words mid-token. */
+	min-width: 58rem;
 	font-size: 0.925rem;
 }
 
@@ -406,9 +447,10 @@ table.jobs td {
 	padding: 0.8rem 1rem;
 	vertical-align: top;
 	/* Fixed layout cells do not grow for long unbreakable content (URLs in
-	   the command line, long job names): break instead of overflowing into
-	   the next column. */
-	overflow-wrap: anywhere;
+	   the command line, long job names): break a token only when it cannot
+	   fit its line, not between every character. Normal words (job names,
+	   timezones) keep their natural wrapping at spaces. */
+	overflow-wrap: break-word;
 }
 
 table.jobs thead th {
@@ -441,24 +483,24 @@ table.jobs thead + tbody tr:first-child {
 
 /* Fixed-layout column widths per table (inline style attributes would be
    blocked by the CSP style-src allowlist). Status/badge columns keep
-   enough room for their nowrap badge at the 42rem table minimum. */
+   enough room for their nowrap badge at the 58rem table minimum. */
 table.jobs colgroup.cg-jobtable col:nth-child(1) {
-	width: 24%;
+	width: 22%;
 }
 table.jobs colgroup.cg-jobtable col:nth-child(2) {
-	width: 14%;
+	width: 21%;
 }
 table.jobs colgroup.cg-jobtable col:nth-child(3) {
-	width: 16%;
+	width: 17%;
 }
 table.jobs colgroup.cg-jobtable col:nth-child(4) {
 	width: 14%;
 }
 table.jobs colgroup.cg-jobtable col:nth-child(5) {
-	width: 16%;
+	width: 13%;
 }
 table.jobs colgroup.cg-jobtable col:nth-child(6) {
-	width: 16%;
+	width: 13%;
 }
 table.jobs colgroup.cg-machines col:nth-child(1) {
 	width: 26%;
@@ -491,19 +533,19 @@ table.jobs colgroup.cg-runs col:nth-child(5) {
 	width: 15%;
 }
 table.jobs colgroup.cg-history col:nth-child(1) {
-	width: 20%;
+	width: 21%;
 }
 table.jobs colgroup.cg-history col:nth-child(2) {
 	width: 15%;
 }
 table.jobs colgroup.cg-history col:nth-child(3) {
-	width: 13%;
+	width: 14%;
 }
 table.jobs colgroup.cg-history col:nth-child(4) {
-	width: 13%;
+	width: 14%;
 }
 table.jobs colgroup.cg-history col:nth-child(5) {
-	width: 39%;
+	width: 36%;
 }
 table.jobs colgroup.cg-series col:nth-child(1) {
 	width: 24%;
@@ -536,10 +578,10 @@ table.jobs colgroup.cg-audit col:nth-child(2) {
 	width: 15%;
 }
 table.jobs colgroup.cg-audit col:nth-child(3) {
-	width: 20%;
+	width: 22%;
 }
 table.jobs colgroup.cg-audit col:nth-child(4) {
-	width: 43%;
+	width: 41%;
 }
 
 table.jobs a {
@@ -548,6 +590,12 @@ table.jobs a {
 	align-items: center;
 	min-height: 24px;
 	min-width: 24px;
+	/* The link is a flex container, so its text is an anonymous flex item
+	   whose min-content width would otherwise keep an unbroken name from
+	   wrapping (and widen the scroll region). anywhere permits wrapping
+	   long names inside the fixed column while names that fit stay intact. */
+	max-width: 100%;
+	overflow-wrap: anywhere;
 	color: var(--text);
 	font-weight: 600;
 	text-decoration: none;
@@ -561,7 +609,7 @@ table.jobs a:hover {
 table.jobs time {
 	font-variant-numeric: tabular-nums;
 	/* No nowrap: fixed-layout columns are sized by colgroup, so a rigid
-	   timestamp would overflow its cell at the 42rem minimum width. */
+	   timestamp would overflow its cell at the 58rem minimum width. */
 }
 
 .job-command {

@@ -7,6 +7,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import { jobCommandDetail, jobCommandLabel } from '#lib/job-presentation';
+	import { scrollAffordance } from '#lib/scroll-affordance';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -167,43 +168,48 @@
 			run each time the cron worker fires them.
 		</p>
 	{:else}
-		<!-- Scrollable regions must be keyboard-focusable. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history table">
-			<table class="jobs">
-				<colgroup class="cg-history">
-					<col /><col /><col /><col /><col />
-				</colgroup>
-				<caption class="visually-hidden">Run history for {job.name}</caption>
-				<thead>
-					<tr>
-						<th scope="col">Started</th>
-						<th scope="col">Trigger</th>
-						<th scope="col">Exit</th>
-						<th scope="col">Duration</th>
-						<th scope="col">Output</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.runs as run (run.id)}
+		<div class="table-scroll" use:scrollAffordance>
+			<p class="table-scroll-hint" id="history-scroll-hint">Scroll sideways to see all columns</p>
+			<!-- Scrollable regions must be keyboard-focusable. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-wrap" tabindex="0" role="region" aria-label="Run history table">
+				<table class="jobs">
+					<colgroup class="cg-history">
+						<col /><col /><col /><col /><col />
+					</colgroup>
+					<caption class="visually-hidden">Run history for {job.name}</caption>
+					<thead>
 						<tr>
-							<td>
-								<time datetime={dateTimeAttr(run.startedAt)}>{formatDateTime(run.startedAt)}</time>
-							</td>
-							<td>{run.trigger}</td>
-							<td><RunBadge {run} /></td>
-							<td class="mono">{formatDurationMs(run.durationMs)}</td>
-							<td>
-								{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
-								{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
-								{#if !run.stdout && !run.stderr}<span class="muted">
-										{job.target === 'local' ? 'output kept on machine' : '—'}
-									</span>{/if}
-							</td>
+							<th scope="col">Started</th>
+							<th scope="col">Trigger</th>
+							<th scope="col">Exit</th>
+							<th scope="col">Duration</th>
+							<th scope="col">Output</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each data.runs as run (run.id)}
+							<tr>
+								<td>
+									<time datetime={dateTimeAttr(run.startedAt)}>
+										{formatDateTime(run.startedAt)}
+									</time>
+								</td>
+								<td>{run.trigger}</td>
+								<td><RunBadge {run} /></td>
+								<td class="mono">{formatDurationMs(run.durationMs)}</td>
+								<td>
+									{#if run.stdout}<pre class="output">{run.stdout}</pre>{/if}
+									{#if run.stderr}<pre class="output">{run.stderr}</pre>{/if}
+									{#if !run.stdout && !run.stderr}<span class="muted">
+											{job.target === 'local' ? 'output kept on machine' : '—'}
+										</span>{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 </section>

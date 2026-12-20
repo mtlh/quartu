@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { tick } from 'svelte';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
+	import { scrollAffordance } from '#lib/scroll-affordance';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -118,39 +119,44 @@
 	</form>
 
 	{#if data.tokens.length > 0}
-		<!-- Scrollable regions must be keyboard-focusable. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens table">
-			<table class="jobs jobs--spaced">
-				<colgroup class="cg-tokens">
-					<col /><col /><col />
-				</colgroup>
-				<caption class="visually-hidden">Machine tokens</caption>
-				<thead>
-					<tr>
-						<th scope="col">Label</th>
-						<th scope="col">Created</th>
-						<th scope="col">Last used</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.tokens as t (t.id)}
+		<div class="table-scroll" use:scrollAffordance>
+			<p class="table-scroll-hint" id="tokens-scroll-hint">Scroll sideways to see all columns</p>
+			<!-- Scrollable regions must be keyboard-focusable. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens table">
+				<table class="jobs jobs--spaced">
+					<colgroup class="cg-tokens">
+						<col /><col /><col />
+					</colgroup>
+					<caption class="visually-hidden">Machine tokens</caption>
+					<thead>
 						<tr>
-							<td>{t.label}</td>
-							<td>
-								<time datetime={dateTimeAttr(t.createdAt)}>{formatDateTime(t.createdAt)}</time>
-							</td>
-							<td>
-								{#if t.lastUsedAt}
-									<time datetime={dateTimeAttr(t.lastUsedAt)}>{formatDateTime(t.lastUsedAt)}</time>
-								{:else}
-									never
-								{/if}
-							</td>
+							<th scope="col">Label</th>
+							<th scope="col">Created</th>
+							<th scope="col">Last used</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each data.tokens as t (t.id)}
+							<tr>
+								<td>{t.label}</td>
+								<td>
+									<time datetime={dateTimeAttr(t.createdAt)}>{formatDateTime(t.createdAt)}</time>
+								</td>
+								<td>
+									{#if t.lastUsedAt}
+										<time datetime={dateTimeAttr(t.lastUsedAt)}>
+											{formatDateTime(t.lastUsedAt)}
+										</time>
+									{:else}
+										never
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 </section>
@@ -178,35 +184,38 @@
 	{#if data.auditEvents.length === 0}
 		<p class="empty">No audit events recorded yet.</p>
 	{:else}
-		<!-- Scrollable regions must be keyboard-focusable. -->
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events table">
-			<table class="jobs">
-				<colgroup class="cg-audit">
-					<col /><col /><col /><col />
-				</colgroup>
-				<caption class="visually-hidden">Recent audit events</caption>
-				<thead>
-					<tr>
-						<th scope="col">When</th>
-						<th scope="col">Actor</th>
-						<th scope="col">Action</th>
-						<th scope="col">Summary</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.auditEvents as e (e.id)}
+		<div class="table-scroll" use:scrollAffordance>
+			<p class="table-scroll-hint" id="audit-scroll-hint">Scroll sideways to see all columns</p>
+			<!-- Scrollable regions must be keyboard-focusable. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events table">
+				<table class="jobs">
+					<colgroup class="cg-audit">
+						<col /><col /><col /><col />
+					</colgroup>
+					<caption class="visually-hidden">Recent audit events</caption>
+					<thead>
 						<tr>
-							<td>
-								<time datetime={dateTimeAttr(e.createdAt)}>{formatDateTime(e.createdAt)}</time>
-							</td>
-							<td>{e.actorKind}</td>
-							<td class="mono">{e.action}</td>
-							<td>{e.summary}</td>
+							<th scope="col">When</th>
+							<th scope="col">Actor</th>
+							<th scope="col">Action</th>
+							<th scope="col">Summary</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each data.auditEvents as e (e.id)}
+							<tr>
+								<td>
+									<time datetime={dateTimeAttr(e.createdAt)}>{formatDateTime(e.createdAt)}</time>
+								</td>
+								<td>{e.actorKind}</td>
+								<td class="mono">{e.action}</td>
+								<td>{e.summary}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 </section>
