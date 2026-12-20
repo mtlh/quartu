@@ -184,22 +184,21 @@ Releases are automatic: merging to `main` runs
   **major** cuts are manual: Actions → Release → Run workflow with `bump=major`, or set an
   unpublished version in `cli/package.json` + `CLI_VERSION` in `cli/src/config.ts` and merge
   (unpublished versions release as-is), or push a matching `cli-v<version>` tag.
-- **Cloudflare:** applies D1 migrations (`--remote`), builds and deploys the web Worker when
-  web inputs change, and deploys `quartu-cron` when `workers/cron/**` changes. Manual
-  fallback: `npm run build && npx wrangler deploy` and
-  `npx wrangler deploy -c workers/cron/wrangler.jsonc`.
+- **Cloudflare:** the web Worker is deployed automatically on merge to `main` by Cloudflare's
+  Workers Builds Git integration. Apply D1 migrations (`npx wrangler d1 migrations apply quartu
+--remote`) when schema changes merge. The separate `quartu-cron` Worker is not deployed by
+  this workflow; deploy it manually with `npx wrangler deploy -c workers/cron/wrangler.jsonc`
+  (or connect it to Workers Builds).
 
-Required repository secrets (the workflow fails loudly naming any missing):
+Required repository secret for this workflow:
 
 - `NPM_TOKEN` — npm automation token with publish rights to the `@mtlh` scope
-- `CLOUDFLARE_API_TOKEN` — account token with Workers Scripts Edit, Workers Assets Edit, and
-  D1 Edit (Account resource)
-- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account id
+  (the CLI release fails loudly if it is missing)
 
-Keep the GitHub Action as the only automatic production deployer: if Workers Builds Git
-integration auto-deploys on push too, disable it in the dashboard (Workers & Pages → quartu →
-Settings → Builds) to avoid double deploys. Remember to set the GitHub OAuth secrets on the
-web Worker itself.
+Cloudflare credentials are not needed in GitHub Actions because Cloudflare Workers Builds handles
+the web Worker deployment directly.
+
+Remember to set the GitHub OAuth secrets on the web Worker itself.
 
 ## Performance benchmarks (pulse-audit)
 

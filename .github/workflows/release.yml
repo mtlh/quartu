@@ -1,6 +1,6 @@
 name: Release
 
-# Automatic releases when changes land on main (i.e. on merge):
+# Automatic npm releases when CLI changes land on main (i.e. on merge):
 #
 # npm (@mtlh/quartu) — default is a MINOR bump (0.1.0 -> 0.2.0 -> 0.3.0 ...)
 #   whenever the CLI changes and the current version is already published.
@@ -14,20 +14,12 @@ name: Release
 #   GitHub does not use to trigger new workflow runs (and it carries
 #   [skip ci]), so a release cannot loop.
 #
-# Cloudflare — when web inputs change: apply D1 migrations (--remote), build,
-# deploy the web Worker; when workers/cron/** changes: deploy quartu-cron.
-# Keep this as the only automatic production deployer: if Workers Builds
-# Git integration auto-deploys production too, disable it in the dashboard
-# (Workers & Pages -> quartu -> Settings -> Builds) to avoid double deploys.
+# Cloudflare deploys are handled outside this workflow by Cloudflare Workers
+# Builds Git integration (auto-deploys the web Worker on merge to main), so
+# this workflow only needs the NPM_TOKEN repository secret.
 #
 # Required repository secrets:
-#   NPM_TOKEN              npm automation token with publish rights to @mtlh
-#   CLOUDFLARE_API_TOKEN   account token: Workers Scripts Edit, Workers
-#                          Assets Edit, D1 Edit
-#   CLOUDFLARE_ACCOUNT_ID  Cloudflare account id
-#
-# Note: this change does NOT update the CLI/server wire contract beyond what
-# was already merged; contract-breaking majors stay a manual decision above.
+#   NPM_TOKEN  npm automation token with publish rights to @mtlh
 
 on:
   push:
@@ -41,16 +33,6 @@ on:
       - 'cli/package.json'
       - 'cli/package-lock.json'
       - 'cli/tsup.config.ts'
-      - 'src/**'
-      - 'migrations/**'
-      - 'workers/**'
-      - 'static/**'
-      - '_headers'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'wrangler.jsonc'
-      - 'vite.config.ts'
-      - 'cloudflare.config.ts'
   workflow_dispatch:
     inputs:
       bump:
@@ -64,10 +46,6 @@ on:
         default: minor
       npm:
         description: 'Publish the CLI to npm'
-        type: boolean
-        default: true
-      cloudflare:
-        description: 'Apply migrations and deploy Cloudflare Workers'
         type: boolean
         default: true
 
@@ -84,8 +62,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       cli_changed: ${{ steps.detect.outputs.cli_changed }}
-      web_changed: ${{ steps.detect.outputs.web_changed }}
-      cron_changed: ${{ steps.detect.outputs.cron_changed }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,28 +74,22 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           INPUT_NPM: ${{ inputs.npm }}
-          INPUT_CLOUDFLARE: ${{ inputs.cloudflare }}
         run: |
-          cli=false; web=false; cron=false
+          cli=false
           if [ "$EVENT_NAME" = "push" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             cli=true
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             [ "$INPUT_NPM" = "true" ] && cli=true
-            [ "$INPUT_CLOUDFLARE" = "true" ] && { web=true; cron=true; }
           elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
                && git diff --name-only "$BEFORE" "$GITHUB_SHA" >/tmp/changed.txt 2>/dev/null; then
             grep -Eq '^cli/(src/|test/|package\.json$|package-lock\.json$|tsup\.config\.ts$)' /tmp/changed.txt && cli=true
-            grep -Eq '^(src/|migrations/|static/|_headers$|package\.json$|package-lock\.json$|wrangler\.jsonc$|vite\.config\.ts$|cloudflare\.config\.ts$)' /tmp/changed.txt && web=true
-            grep -Eq '^workers/cron/' /tmp/changed.txt && cron=true
           else
-            cli=true; web=true; cron=true
+            cli=true
           fi
           {
             echo "cli_changed=$cli"
-            echo "web_changed=$web"
-            echo "cron_changed=$cron"
           } >> "$GITHUB_OUTPUT"
-          echo "cli=$cli web=$web cron=$cron"
+          echo "cli=$cli"
 
   release-cli:
     name: Publish CLI to npm
@@ -235,54 +205,3 @@ jobs:
             git tag "cli-v$VERSION"
             git push origin "cli-v$VERSION"
           fi
-
-  deploy-cloudflare:
-    name: Migrate and deploy Cloudflare
-    needs: detect
-    if: needs.detect.outputs.web_changed == 'true' || needs.detect.outputs.cron_changed == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Check Cloudflare secrets are set
-        run: |
-          missing=""
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing repository secret(s):$missing. Create an account API token (Workers Scripts Edit, Workers Assets Edit, D1 Edit) and add both secrets under Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Apply D1 migrations (remote)
-        if: needs.detect.outputs.web_changed == 'true'
-        run: npx wrangler d1 migrations apply quartu --remote
-
-      - name: Build web app
-        if: needs.detect.outputs.web_changed == 'true'
-        run: npm run build
-
-      - name: Deploy web Worker
-        if: needs.detect.outputs.web_changed == 'true'
-        run: npx wrangler deploy
-
-      - name: Deploy cron Worker
-        if: needs.detect.outputs.cron_changed == 'true'
-        run: npx wrangler deploy -c workers/cron/wrangler.jsonc
