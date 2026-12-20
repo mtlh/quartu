@@ -38,6 +38,16 @@ export function safeNext(next: string | null | undefined): string {
 	return next.startsWith('/') && second !== '/' && second !== '\\' ? next : '/';
 }
 
+/**
+ * Login error redirect that keeps a safe post-login destination so the user
+ * can retry OAuth without losing where they were headed.
+ */
+export function loginErrorLocation(error: string, next: string | null | undefined): string {
+	const safe = safeNext(next);
+	const base = `/login?error=${encodeURIComponent(error)}`;
+	return safe === '/' ? base : `${base}&next=${encodeURIComponent(safe)}`;
+}
+
 export function hashToken(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
