@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import RunBadge from '#lib/components/RunBadge.svelte';
 	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
@@ -9,6 +9,23 @@
 
 	let { data }: PageProps = $props();
 	const job = $derived(data.job);
+
+	let saving = $state(false);
+
+	const toggle: SubmitFunction = ({ cancel }) => {
+		if (saving) {
+			cancel();
+			return;
+		}
+		saving = true;
+		return async ({ update }) => {
+			try {
+				await update();
+			} finally {
+				saving = false;
+			}
+		};
+	};
 </script>
 
 <svelte:head>
@@ -114,10 +131,10 @@
 			<dd>{job.tags.join(', ')}</dd>{/if}
 	</dl>
 
-	<form class="btn-row" method="POST" action="?/toggle" use:enhance>
+	<form class="btn-row" method="POST" action="?/toggle" use:enhance={toggle} aria-busy={saving}>
 		<input type="hidden" name="enabled" value={String(!job.enabled)} />
-		<button class="btn secondary" type="submit">
-			{job.enabled ? 'Disable job' : 'Enable job'}
+		<button class="btn secondary" type="submit" disabled={saving}>
+			{saving ? 'Saving…' : job.enabled ? 'Disable job' : 'Enable job'}
 		</button>
 		<span class="hint">
 			Registry flag only for local jobs — the native scheduler entry is changed by <code>

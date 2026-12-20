@@ -1,10 +1,54 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { tick } from 'svelte';
 	import { dateTimeAttr, formatDateTime } from '#lib/format';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
+
+	let creatingToken = $state(false);
+	let loggingOut = $state(false);
+	let tokenBanner = $state<HTMLElement | null>(null);
+	let tokenError = $state<HTMLElement | null>(null);
+
+	function focusFeedback(el: HTMLElement | null) {
+		if (!el) return;
+		el.focus({ preventScroll: true });
+		el.scrollIntoView({ block: 'center' });
+	}
+
+	const createToken: SubmitFunction = ({ cancel }) => {
+		if (creatingToken) {
+			cancel();
+			return;
+		}
+		creatingToken = true;
+		return async ({ update }) => {
+			try {
+				await update();
+				await tick();
+				focusFeedback(tokenBanner ?? tokenError);
+			} finally {
+				creatingToken = false;
+			}
+		};
+	};
+
+	const logout: SubmitFunction = ({ cancel }) => {
+		if (loggingOut) {
+			cancel();
+			return;
+		}
+		loggingOut = true;
+		return async ({ update }) => {
+			try {
+				await update();
+			} finally {
+				loggingOut = false;
+			}
+		};
+	};
 </script>
 
 <svelte:head>
@@ -32,16 +76,18 @@
 {/if}
 
 {#if form?.token}
-	<p class="banner" role="status">
+	<p class="banner" role="status" tabindex="-1" bind:this={tokenBanner}>
 		<strong>New token created — copy it now, it won't be shown again:</strong><br />
 		<span class="mono">{form.token}</span>
 	</p>
 {/if}
-{#if form?.error}<p class="banner" role="alert">{form.error}</p>{/if}
+{#if form?.error}
+	<p class="banner" role="alert" tabindex="-1" bind:this={tokenError}>{form.error}</p>
+{/if}
 
 <section class="card" aria-labelledby="machine-tokens">
 	<h2 id="machine-tokens">Machine tokens</h2>
-	<form method="POST" action="?/createToken" use:enhance>
+	<form method="POST" action="?/createToken" use:enhance={createToken} aria-busy={creatingToken}>
 		<div class="form-grid">
 			<label class="field" for="token-label">
 				Label
@@ -64,7 +110,9 @@
 				</label>
 			{/if}
 			<div class="form-actions">
-				<button class="btn" type="submit">Create token</button>
+				<button class="btn" type="submit" disabled={creatingToken}>
+					{creatingToken ? 'Creating…' : 'Create token'}
+				</button>
 			</div>
 		</div>
 	</form>
@@ -165,8 +213,10 @@
 
 <section class="card" aria-labelledby="session">
 	<h2 id="session">Session</h2>
-	<form method="POST" action="?/logout" use:enhance>
-		<button class="btn secondary" type="submit">Log out</button>
+	<form method="POST" action="?/logout" use:enhance={logout} aria-busy={loggingOut}>
+		<button class="btn secondary" type="submit" disabled={loggingOut}>
+			{loggingOut ? 'Logging out…' : 'Log out'}
+		</button>
 	</form>
 	<p class="hint">
 		CLI setup:
