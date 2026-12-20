@@ -97,6 +97,15 @@ body {
 	outline-offset: 2px;
 }
 
+/* <main> is programmatically focused after client-side navigations and via
+   the skip link; it is a landmark target, not a control, so don't paint the
+   focus ring around the whole content region. Controls inside it keep their
+   own :focus-visible rings. */
+main:focus,
+main:focus-visible {
+	outline: none;
+}
+
 /* Inset ring for scroll containers, whose outline would be clipped. */
 .table-wrap:focus-visible {
 	outline-offset: -2px;
