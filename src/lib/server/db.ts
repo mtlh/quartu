@@ -53,6 +53,10 @@ const DELETE_JOB_SQL = 'DELETE FROM jobs WHERE id = ?';
 
 export type Db = D1Database | undefined;
 
+/** User-facing error for write actions when D1 is missing or not migrated. */
+export const DB_NOT_READY_ERROR =
+	'Database not ready — bind D1 and apply the migrations, then try again.';
+
 export { getDb } from './platform';
 
 /**
