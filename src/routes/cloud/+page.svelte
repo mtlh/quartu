@@ -68,13 +68,14 @@
 	     straight on the cron list, and a failed submit re-opens it. The
 	     form itself is enhanced (no full-page reload) when JS is available. -->
 <details class="create-details" open={!!form?.error} bind:this={createDetails}>
-	<!-- No aria-label: the accessible name must contain the visible text
-	     ("Cloud jobs + New HTTP job"), or voice-control users cannot
-	     match it by speaking the visible text (WCAG 2.5.3;
-	     Lighthouse label-content-name-mismatch). -->
+	<!-- No aria-label and no aria-hidden: the accessible name comes from the
+	     visible content so it contains both "Cloud jobs" and the current
+	     action ("+ New HTTP job" / "− Hide form"). Voice-control users can
+	     match the visible text (WCAG 2.5.3; Lighthouse
+	     label-content-name-mismatch) and screen readers hear the action. -->
 	<summary class="create-toggle">
 		<h2>Cloud jobs</h2>
-		<span class="btn create-toggle-btn" aria-hidden="true">
+		<span class="btn create-toggle-btn">
 			<span class="when-closed">+ New HTTP job</span>
 			<span class="when-open">− Hide form</span>
 		</span>
