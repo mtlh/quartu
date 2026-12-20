@@ -145,7 +145,7 @@
 	{:else}
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history">
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Run history table">
 			<table class="jobs">
 				<colgroup class="cg-history">
 					<col /><col /><col /><col /><col />

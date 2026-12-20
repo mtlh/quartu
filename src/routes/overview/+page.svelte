@@ -72,7 +72,7 @@
 	{:else}
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machines">
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Machines table">
 			<table class="jobs">
 				<colgroup class="cg-machines">
 					<col /><col /><col /><col /><col />

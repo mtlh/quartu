@@ -72,7 +72,7 @@
 	{#if data.tokens.length > 0}
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens">
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Machine tokens table">
 			<table class="jobs jobs--spaced">
 				<colgroup class="cg-tokens">
 					<col /><col /><col />
@@ -132,7 +132,7 @@
 	{:else}
 		<!-- Scrollable regions must be keyboard-focusable. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events">
+		<div class="table-wrap" tabindex="0" role="region" aria-label="Audit events table">
 			<table class="jobs">
 				<colgroup class="cg-audit">
 					<col /><col /><col /><col />
