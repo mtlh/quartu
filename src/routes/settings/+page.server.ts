@@ -1,7 +1,14 @@
 import { cloudflareEnv } from '#lib/server/platform';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { getDb, listAuditEvents, listMachines, listTokens, createToken } from '#lib/server/db';
+import {
+	DB_NOT_READY_ERROR,
+	getDb,
+	listAuditEvents,
+	listMachines,
+	listTokens,
+	createToken
+} from '#lib/server/db';
 import { SESSION_COOKIE, githubConfig } from '#lib/server/auth';
 import { deleteSession } from '#lib/server/sessions';
 import { stringifyValue } from '#lib/text';
@@ -48,17 +55,19 @@ export const load: PageServerLoad = async () => {
 export const actions: Actions = {
 	createToken: async ({ request }) => {
 		const db = getDb();
-		if (!db)
-			return fail(503, {
-				error: 'Database not configured — bind D1 first (see docs/quartu-plan.md).'
-			});
+		if (!db) return fail(503, { error: DB_NOT_READY_ERROR });
 		const form = await request.formData();
 		const label = stringifyValue(form.get('label') ?? 'machine').slice(0, 80) || 'machine';
 		const machineIdRaw = stringifyValue(form.get('machineId') ?? '');
-		const token = await createToken(db, label, machineIdRaw ? machineIdRaw : null, {
-			kind: 'session'
-		});
-		return { success: true, token, label };
+		try {
+			const token = await createToken(db, label, machineIdRaw ? machineIdRaw : null, {
+				kind: 'session'
+			});
+			return { success: true, token, label };
+		} catch (err) {
+			console.error('createToken failed:', err);
+			return fail(503, { error: DB_NOT_READY_ERROR });
+		}
 	},
 	logout: async ({ cookies }) => {
 		await deleteSession(getDb(), cookies.get(SESSION_COOKIE));

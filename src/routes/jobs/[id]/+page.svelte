@@ -1,16 +1,18 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { tick } from 'svelte';
 	import RunBadge from '#lib/components/RunBadge.svelte';
 	import RunSeriesChart from '#lib/components/RunSeriesChart.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { dateTimeAttr, formatDateTime, formatDurationMs, formatPercent } from '#lib/format';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 	const job = $derived(data.job);
 
 	let saving = $state(false);
+	let errorBanner = $state<HTMLElement | null>(null);
 
 	const toggle: SubmitFunction = ({ cancel }) => {
 		if (saving) {
@@ -18,9 +20,14 @@
 			return;
 		}
 		saving = true;
-		return async ({ update }) => {
+		return async ({ result, update }) => {
 			try {
 				await update();
+				if (result.type === 'failure' || result.type === 'error') {
+					await tick();
+					errorBanner?.focus({ preventScroll: true });
+					errorBanner?.scrollIntoView({ block: 'center' });
+				}
 			} finally {
 				saving = false;
 			}
@@ -48,6 +55,9 @@
 
 {#if data.mode === 'demo'}
 	<p class="banner"><strong>Demo data</strong> — enable/disable is a no-op until D1 is bound.</p>
+{/if}
+{#if form?.error}
+	<p class="banner" role="alert" tabindex="-1" bind:this={errorBanner}>{form.error}</p>
 {/if}
 
 <section class="card" aria-label="Job details">
