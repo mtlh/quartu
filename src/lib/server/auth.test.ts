@@ -4,6 +4,7 @@ import {
 	bearerToken,
 	githubConfig,
 	hashToken,
+	loginErrorLocation,
 	newToken,
 	randomHex,
 	safeEqual,
@@ -49,6 +50,38 @@ describe('safeNext', () => {
 		assert.equal(safeNext('/\\evil.example'), '/');
 		assert.equal(safeNext('overview'), '/');
 		assert.equal(safeNext('https://evil.example'), '/');
+	});
+});
+
+describe('loginErrorLocation', () => {
+	const stateError = '/login?error=github_state';
+
+	it('omits next when it is missing or root', () => {
+		assert.equal(loginErrorLocation('github_state', null), stateError);
+		assert.equal(loginErrorLocation('github_state', undefined), stateError);
+		assert.equal(loginErrorLocation('github_state', '/'), stateError);
+	});
+
+	it('keeps the error param first and URL-encodes next', () => {
+		assert.equal(
+			loginErrorLocation('github_state', '/settings'),
+			'/login?error=github_state&next=%2Fsettings'
+		);
+		assert.equal(
+			loginErrorLocation('not_allowed', '/jobs/a b?x=1&y=2'),
+			'/login?error=not_allowed&next=%2Fjobs%2Fa%20b%3Fx%3D1%26y%3D2'
+		);
+	});
+
+	it('drops unsafe next targets instead of preserving them', () => {
+		for (const unsafe of [
+			'//evil.example',
+			'/\\evil.example',
+			'https://evil.example',
+			'evil.example'
+		]) {
+			assert.equal(loginErrorLocation('github_state', unsafe), stateError);
+		}
 	});
 });
 

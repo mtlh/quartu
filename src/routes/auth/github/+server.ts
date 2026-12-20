@@ -1,11 +1,19 @@
 import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { OAUTH_NEXT_COOKIE, OAUTH_STATE_COOKIE, githubConfig, safeNext } from '#lib/server/auth';
+import {
+	OAUTH_NEXT_COOKIE,
+	OAUTH_STATE_COOKIE,
+	githubConfig,
+	loginErrorLocation,
+	safeNext
+} from '#lib/server/auth';
 import { cloudflareEnv } from '#lib/server/platform';
 
 export const GET: RequestHandler = ({ cookies, url }) => {
 	const github = githubConfig(cloudflareEnv());
-	if (!github) redirect(303, '/login?error=github_not_configured');
+	if (!github) {
+		redirect(303, loginErrorLocation('github_not_configured', url.searchParams.get('next')));
+	}
 
 	const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
 		b.toString(16).padStart(2, '0')

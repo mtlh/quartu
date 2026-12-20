@@ -6,6 +6,7 @@ import {
 	SESSION_COOKIE,
 	SESSION_MAX_AGE,
 	githubConfig,
+	loginErrorLocation,
 	safeEqual,
 	safeNext
 } from '#lib/server/auth';
@@ -25,7 +26,7 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 	cookies.delete(OAUTH_NEXT_COOKIE, { path: '/' });
 
 	if (!code || !state || !expectedState || !safeEqual(state, expectedState)) {
-		redirect(303, '/login?error=github_state');
+		redirect(303, loginErrorLocation('github_state', next));
 	}
 
 	// Exchange code for an access token (server-to-server, secret never leaves the Worker).
@@ -61,7 +62,7 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 		error?: string;
 	} | null;
 	if (!tokenRes.ok || !tokenJson?.access_token) {
-		redirect(303, '/login?error=github_token');
+		redirect(303, loginErrorLocation('github_token', next));
 	}
 	const accessToken: string = tokenJson.access_token;
 
@@ -91,17 +92,17 @@ export const GET: RequestHandler = async ({ cookies, url }) => {
 	);
 	const user = (await userRes.json().catch(() => null)) as { login?: string } | null;
 	if (!userRes.ok || !user?.login) {
-		redirect(303, '/login?error=github_user');
+		redirect(303, loginErrorLocation('github_user', next));
 	}
 	const loginName: string = user.login;
 
 	const username = loginName.toLowerCase();
 	if (github.allowedUsers.length > 0 && !github.allowedUsers.includes(username)) {
-		redirect(303, '/login?error=not_allowed');
+		redirect(303, loginErrorLocation('not_allowed', next));
 	}
 
 	const db = getDb();
-	if (!db) redirect(303, '/login?error=no_database');
+	if (!db) redirect(303, loginErrorLocation('no_database', next));
 
 	const sessionId = await createSession(db, loginName, 'github');
 	cookies.set(SESSION_COOKIE, sessionId, {
