@@ -51,6 +51,9 @@
 								<span class="job-cron">
 									{job.cronExpr ?? job.nativeSchedule ?? '—'}
 									{#if job.cronExpr}<span class="tz">{job.timezone}</span>{/if}
+									{#if job.jitterSeconds > 0}<span class="tz">
+											jitter ≤{job.jitterSeconds}s
+										</span>{/if}
 								</span>
 							</td>
 							<td>

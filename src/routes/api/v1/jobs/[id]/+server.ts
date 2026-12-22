@@ -67,6 +67,7 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		method?: string;
 		body?: string | null;
 		expectedStatus?: number | string | null;
+		jitterSeconds?: number | string | null;
 	} = {};
 	if (body.enabled !== undefined) {
 		if (typeof body.enabled !== 'boolean')
@@ -119,6 +120,15 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		)
 			return jsonResponse({ error: 'expectedStatus must be a number or null' }, { status: 400 });
 		patch.expectedStatus = body.expectedStatus;
+	}
+	const jitterRaw = body.jitterSeconds !== undefined ? body.jitterSeconds : body.jitter;
+	if (jitterRaw !== undefined) {
+		if (jitterRaw !== null && typeof jitterRaw !== 'number' && typeof jitterRaw !== 'string')
+			return jsonResponse(
+				{ error: 'jitterSeconds must be a number, numeric string or null' },
+				{ status: 400 }
+			);
+		patch.jitterSeconds = jitterRaw;
 	}
 	if (Object.keys(patch).length === 0)
 		return jsonResponse({ error: 'no editable fields supplied' }, { status: 400 });

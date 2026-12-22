@@ -24,6 +24,8 @@ interface Body {
 	data?: string | null;
 	expectedStatus?: number | string | null;
 	expectStatus?: number | string | null;
+	jitterSeconds?: number | string | null;
+	jitter?: number | string | null;
 	ifNotExists?: boolean;
 }
 
@@ -55,7 +57,8 @@ export const POST: RequestHandler = async ({ request }) => {
 		expectBodyPrefix: body.expectBodyPrefix ?? undefined,
 		method: body.method ?? body.httpMethod,
 		body: body.body ?? body.data,
-		expectedStatus: body.expectedStatus ?? body.expectStatus
+		expectedStatus: body.expectedStatus ?? body.expectStatus,
+		jitterSeconds: body.jitterSeconds ?? body.jitter
 	};
 	const v = validateHttpJob(input);
 	if ('error' in v) return jsonResponse({ error: v.error }, { status: 400 });
@@ -79,6 +82,7 @@ export const POST: RequestHandler = async ({ request }) => {
 					method: v.method,
 					body: v.body,
 					expectedStatus: v.expectedStatus,
+					jitterSeconds: v.jitterSeconds,
 					enabled: body.enabled !== false,
 					ifNotExists: body.ifNotExists === true
 				},

@@ -42,5 +42,22 @@ describe('parseProjectConfig', () => {
 			jobs: [{ id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'a.cmd' }]
 		});
 		expect(cfg.jobs[0]?.id).toBe('a');
+		expect(cfg.jobs[0]?.jitterSeconds).toBeUndefined();
+	});
+
+	it('accepts jitterSeconds (or jitter alias) and rejects out-of-range values', () => {
+		const cfg = parseProjectConfig({
+			jobs: [
+				{ id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'a.cmd', jitterSeconds: 30 },
+				{ id: 'b', name: 'B', cron: '0 3 * * *', cmd: 'b.cmd', jitter: 15 }
+			]
+		});
+		expect(cfg.jobs[0]?.jitterSeconds).toBe(30);
+		expect(cfg.jobs[1]?.jitter).toBe(15);
+		expect(() =>
+			parseProjectConfig({
+				jobs: [{ id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'a.cmd', jitterSeconds: 301 }]
+			})
+		).toThrow(/Invalid project config/);
 	});
 });

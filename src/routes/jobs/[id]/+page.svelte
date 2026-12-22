@@ -68,6 +68,10 @@
 		<dd class="mono">
 			{job.cronExpr ?? job.nativeSchedule ?? '—'} <span class="muted">({job.timezone})</span>
 		</dd>
+		{#if job.jitterSeconds > 0}
+			<dt>Jitter</dt>
+			<dd class="mono">up to {job.jitterSeconds}s random delay on scheduled runs</dd>
+		{/if}
 		<dt>{jobCommandLabel(job)}</dt>
 		<dd class="mono">
 			{jobCommandDetail(job)}

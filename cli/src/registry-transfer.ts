@@ -36,6 +36,8 @@ export interface ExportJob {
 	/** HTTP method (not a secret). The request BODY is never exported — see bodySet. */
 	method?: string;
 	expectedStatus?: number | null;
+	/** Random delay applied to scheduled fires, whole seconds (0 = none). */
+	jitterSeconds?: number;
 	/** Whether the job carries a (secret, never-exported) request body. */
 	bodySet?: boolean;
 	/** Header names only. A stray `headers` object on parse is reduced to names. */
@@ -114,6 +116,7 @@ function toExportJob(raw: unknown, index: number): ExportJob {
 	if (typeof raw['method'] === 'string') job.method = raw['method'];
 	if (typeof raw['expectedStatus'] === 'number') job.expectedStatus = raw['expectedStatus'];
 	if (typeof raw['lastStatusCode'] === 'number') job.lastStatusCode = raw['lastStatusCode'];
+	if (typeof raw['jitterSeconds'] === 'number') job.jitterSeconds = raw['jitterSeconds'];
 	if (raw['bodySet'] === true) job.bodySet = true;
 	// A `body` field in a hand-edited export is dropped here (never parsed,
 	// never serialised, never sent) — bodies are re-supplied on import.
@@ -239,7 +242,8 @@ export function planImport(data: RegistryExportFile): ImportPlan {
 			...(typeof job.timeoutSeconds === 'number' ? { timeoutSeconds: job.timeoutSeconds } : {}),
 			...(job.expectBodyPrefix !== undefined ? { expectBodyPrefix: job.expectBodyPrefix } : {}),
 			...(job.method ? { method: job.method } : {}),
-			...(typeof job.expectedStatus === 'number' ? { expectedStatus: job.expectedStatus } : {})
+			...(typeof job.expectedStatus === 'number' ? { expectedStatus: job.expectedStatus } : {}),
+			...(typeof job.jitterSeconds === 'number' ? { jitterSeconds: job.jitterSeconds } : {})
 		});
 	}
 	return { httpJobs, skipped };

@@ -8,5 +8,5 @@ Quartu is a single-owner, sign-in-gated web app. The public pages are the sign-i
 
 - [Quartu web app](https://quartu.matthewtlharvey.workers.dev/): Sign-in page for the cron control plane (the app itself requires GitHub sign-in).
 - [Quartu CLI on npm (@mtlh/quartu)](https://www.npmjs.com/package/@mtlh/quartu): Install with `npx @mtlh/quartu init --server <url> --token <token> --from task-scheduler`.
-- [Add an HTTP cron job from the CLI](https://www.npmjs.com/package/@mtlh/quartu): `quartu add-http <name> --url https://example.com/healthz --cron "*/15 * * * *"` creates or updates a web cron job fired by the quartu-cron Worker.
+- [Add an HTTP cron job from the CLI](https://www.npmjs.com/package/@mtlh/quartu): `quartu add-http <name> --url https://example.com/healthz --cron "*/15 * * * *"` creates or updates a web cron job fired by the quartu-cron Worker (add `--jitter 30` for a random 0–30s scheduled delay).
 - [Quartu source & benchmarks](https://github.com/mtlh/quartu): Source code, pulse/Lighthouse performance budgets, and design docs.

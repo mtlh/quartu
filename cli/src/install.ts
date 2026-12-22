@@ -57,12 +57,18 @@ export function cronToSchtasks(expr: string): SchtasksSchedule | null {
 	if (month !== '*') return null;
 
 	// Minutely: every minute, or every N minutes, in every hour.
+	// `/st 00:00` anchors schtasks' repetition to the clock boundary; without
+	// it Windows starts counting from task-creation time (e.g. :55 past), so a
+	// `*/30` cron would fire at :25/:55 instead of :00/:30. Only steps that
+	// divide an hour have an exact clock-aligned equivalent in Vixie cron.
 	if (hour === '*' && dom === '*' && dow === '*') {
-		if (minute === '*') return { sc: 'MINUTE', mo: 1 };
+		if (minute === '*') return { sc: 'MINUTE', mo: 1, st: '00:00' };
 		const step = minute.match(/^\*\/(\d+)$/);
 		if (step) {
 			const n = Number(step[1]);
-			if (n >= 1 && n <= 1439) return { sc: 'MINUTE', mo: n };
+			if (n >= 1 && n <= 59 && 60 % n === 0) {
+				return { sc: 'MINUTE', mo: n, st: '00:00' };
+			}
 		}
 		return null;
 	}

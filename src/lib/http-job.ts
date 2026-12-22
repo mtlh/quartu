@@ -1,5 +1,14 @@
 import { cronValidationError, isValidTimeZone } from './cron-parse';
+import { validateJitterSeconds } from './jitter';
 import { stringifyValue } from './text';
+
+export {
+	JITTER_DEFAULT_SECONDS,
+	JITTER_MAX_SECONDS,
+	JITTER_MIN_SECONDS,
+	normalizeStoredJitterSeconds,
+	validateJitterSeconds
+} from './jitter';
 
 /**
  * Pure HTTP-job validation + execution helpers, shared by the web/server
@@ -132,6 +141,10 @@ export interface HttpJobInput {
 	expectedStatus?: number | string | null;
 	/** Alias for expectedStatus. */
 	expectStatus?: number | string | null;
+	/** Random delay before each scheduled fire, in seconds (0–JITTER_MAX_SECONDS). */
+	jitterSeconds?: number | string | null;
+	/** Alias for jitterSeconds. */
+	jitter?: number | string | null;
 	/** Idempotency for scripted setup: a same-name HTTP job is found, not duplicated. */
 	ifNotExists?: boolean;
 }
@@ -148,6 +161,7 @@ export interface ValidatedHttpJob {
 	/** Raw request body — secret-bearing; never returned on read paths (see redactedHttpBody). */
 	body: string | null;
 	expectedStatus: number | null;
+	jitterSeconds: number;
 }
 
 const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -273,6 +287,8 @@ export function validateHttpJob(input: {
 	data?: unknown;
 	expectedStatus?: unknown;
 	expectStatus?: unknown;
+	jitterSeconds?: unknown;
+	jitter?: unknown;
 }): ValidatedHttpJob | { error: string } {
 	const name = stringifyValue(input.name ?? '')
 		.trim()
@@ -312,6 +328,9 @@ export function validateHttpJob(input: {
 	const statusResult = validateExpectedStatus(input.expectedStatus ?? input.expectStatus);
 	if ('error' in statusResult) return statusResult;
 	const { expectedStatus } = statusResult;
+	const jitterResult = validateJitterSeconds(input.jitterSeconds ?? input.jitter);
+	if ('error' in jitterResult) return jitterResult;
+	const { jitterSeconds } = jitterResult;
 	const cronError = cronValidationError(cronExpr);
 	if (cronError) {
 		return { error: `Invalid cron expression: ${cronExpr} — ${cronError}` };
@@ -329,6 +348,7 @@ export function validateHttpJob(input: {
 		expectBodyPrefix,
 		method,
 		body,
-		expectedStatus
+		expectedStatus,
+		jitterSeconds
 	};
 }

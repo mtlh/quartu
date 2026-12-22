@@ -22,9 +22,10 @@ const QUARTU_HELLO = '\\Quartu\\hello';
 
 describe('cronToSchtasks', () => {
 	it.each([
-		['* * * * *', { sc: 'MINUTE', mo: 1 }],
-		['*/5 * * * *', { sc: 'MINUTE', mo: 5 }],
-		['*/1 * * * *', { sc: 'MINUTE', mo: 1 }],
+		['* * * * *', { sc: 'MINUTE', mo: 1, st: '00:00' }],
+		['*/5 * * * *', { sc: 'MINUTE', mo: 5, st: '00:00' }],
+		['*/1 * * * *', { sc: 'MINUTE', mo: 1, st: '00:00' }],
+		['*/30 * * * *', { sc: 'MINUTE', mo: 30, st: '00:00' }],
 		['0 3 * * *', { sc: 'DAILY', st: '03:00' }],
 		['30 14 * * *', { sc: 'DAILY', st: '14:30' }],
 		['15 9 * * 1,3', { sc: 'WEEKLY', d: 'MON,WED', st: '09:15' }],
@@ -72,6 +73,8 @@ describe('cronToSchtasks', () => {
 		'0 3 32 * *', // dom out of range
 		'0 3 * * 8', // dow out of range
 		'*/0 * * * *', // zero step
+		'*/7 * * * *', // step does not divide an hour: no exact cron-aligned schtasks form
+		'*/45 * * * *', // same — Windows repeats continuously rather than resetting each hour
 		'@reboot' // invalid alias
 	])('returns null for unsupported %s', (expr) => {
 		expect(cronToSchtasks(expr)).toBeNull();
@@ -181,11 +184,11 @@ describe('schtasks arg construction', () => {
 		]);
 	});
 
-	it('builds a minutely /create with /mo and no /st', () => {
+	it('builds a minutely /create with /mo and an aligned /st 00:00', () => {
 		const args = buildCreateArgs({
 			taskName: '\\Quartu\\x',
 			tr: 't',
-			schedule: { sc: 'MINUTE', mo: 5 }
+			schedule: { sc: 'MINUTE', mo: 5, st: '00:00' }
 		});
 		expect(args).toEqual([
 			'/create',
@@ -197,6 +200,8 @@ describe('schtasks arg construction', () => {
 			'MINUTE',
 			'/mo',
 			'5',
+			'/st',
+			'00:00',
 			'/f'
 		]);
 	});

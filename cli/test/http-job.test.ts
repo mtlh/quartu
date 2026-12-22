@@ -19,7 +19,7 @@ const base = {
 };
 
 describe('validateHttpJob: method/body/expected-status defaults (back-compat)', () => {
-	it('minimal input defaults to GET, no body, no expected status', () => {
+	it('minimal input defaults to GET, no body, no expected status, jitter 0', () => {
 		const v = validateHttpJob(base);
 		if ('error' in v) throw new Error(v.error);
 		expect(v.method).toBe('GET');
@@ -27,6 +27,7 @@ describe('validateHttpJob: method/body/expected-status defaults (back-compat)', 
 		expect(v.expectedStatus).toBeNull();
 		expect(v.timeoutMs).toBe(60_000);
 		expect(v.expectBodyPrefix).toBeNull();
+		expect(v.jitterSeconds).toBe(0);
 	});
 
 	it('empty-string/null body and status normalise to null', () => {
@@ -120,6 +121,33 @@ describe('validateHttpJob: body rules', () => {
 		for (const b of [42, { a: 1 }, ['x']]) {
 			const v = validateHttpJob({ ...base, method: 'POST', body: b });
 			expect('error' in v).toBe(true);
+		}
+	});
+});
+
+describe('validateHttpJob: jitter', () => {
+	it('accepts whole seconds 0–300 and aliases jitter/jitterSeconds', () => {
+		for (const [input, expected] of [
+			[undefined, 0],
+			[0, 0],
+			[30, 30],
+			['45', 45],
+			[' 300 ', 300]
+		] as const) {
+			const v = validateHttpJob({ ...base, jitterSeconds: input });
+			if ('error' in v) throw new Error(`${String(input)}: ${v.error}`);
+			expect(v.jitterSeconds).toBe(expected);
+		}
+		const alias = validateHttpJob({ ...base, jitter: '15' });
+		if ('error' in alias) throw new Error(alias.error);
+		expect(alias.jitterSeconds).toBe(15);
+	});
+
+	it('rejects out-of-range, fractional and non-numeric values', () => {
+		for (const bad of [-1, 301, 1.5, '1.5', 'abc', true, {}]) {
+			const v = validateHttpJob({ ...base, jitterSeconds: bad });
+			expect('error' in v, stringifyValue(bad)).toBe(true);
+			if ('error' in v) expect(v.error).toMatch(/Jitter/);
 		}
 	});
 });

@@ -28,6 +28,19 @@ describe('validateSyncJob', () => {
 		);
 	});
 
+	it('accepts valid jitterSeconds and rejects invalid values', () => {
+		assert.equal(validateSyncJob({ ...baseJob, jitterSeconds: 30 }, 0), null);
+		assert.equal(validateSyncJob({ ...baseJob, jitterSeconds: null }, 0), null);
+		assert.match(
+			validateSyncJob({ ...baseJob, jitterSeconds: 301 }, 0) ?? '',
+			/jitterSeconds must be a whole number/
+		);
+		assert.match(
+			validateSyncJob({ ...baseJob, jitterSeconds: '30' }, 0) ?? '',
+			/jitterSeconds must be a whole number/
+		);
+	});
+
 	it('rejects wrong types with a field-specific message', () => {
 		assert.equal(
 			validateSyncJob({ ...baseJob, commandFingerprint: {} }, 1),

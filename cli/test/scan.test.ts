@@ -11,6 +11,7 @@ const EVERY_DAY = 'Every 1 day(s)';
 const AT_LOGON = 'At logon time';
 const QUARTU_HELLO = '\\Quartu\\hello';
 const SCHEDULING_UNAVAILABLE = 'Scheduling data is not available in this format.';
+const ONE_TIME_ONLY_MINUTE = 'One Time Only, Minute ';
 
 describe('parseCsv', () => {
 	it('handles quoted commas and escaped quotes', () => {
@@ -50,7 +51,8 @@ function csvWith(rows: Array<Record<string, string>>): string {
 		'Start Time',
 		'Start Date',
 		'Days',
-		'Months'
+		'Months',
+		'Repeat: Every'
 	];
 	const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
 	const lines = [headers.map(esc).join(',')];
@@ -165,7 +167,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Scheduled Task State': 'Enabled',
 					'Task To Run': 'x.exe',
 					Schedule: SCHEDULING_UNAVAILABLE,
-					'Schedule Type': 'One Time Only, Minute ',
+					'Schedule Type': ONE_TIME_ONLY_MINUTE,
 					'Start Time': '00:55:00'
 				}
 			])
@@ -184,12 +186,62 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Scheduled Task State': 'Enabled',
 					'Task To Run': 'x.exe',
 					Schedule: SCHEDULING_UNAVAILABLE,
-					'Schedule Type': 'One Time Only, Minute ',
+					'Schedule Type': ONE_TIME_ONLY_MINUTE,
 					'Start Time': '00:55:00'
 				}
 			])
 		);
 		expect(jobs[0]?.nextRunAt).not.toBeNull();
+	});
+
+	it('maps the real schtasks repetition output to a cron expression', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Quartu\\orxon-audits',
+					'Next Run Time': '22/12/2026 10:55:00',
+					Status: 'Ready',
+					'Scheduled Task State': 'Enabled',
+					'Task To Run': 'wscript.exe //B launcher.vbs',
+					'Last Result': '0',
+					Schedule: SCHEDULING_UNAVAILABLE,
+					'Schedule Type': ONE_TIME_ONLY_MINUTE,
+					'Start Time': '00:55:00',
+					'Repeat: Every': '0 Hour(s), 30 Minute(s)'
+				}
+			])
+		);
+		expect(jobs).toHaveLength(1);
+		// An old unaligned task installed at :55 repeats at :25/:55 — preserved honestly.
+		expect(jobs[0]?.cronExpr).toBe('25,55 * * * *');
+	});
+
+	it('maps clock-aligned minute repeats to */N exactly like the installed cron', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Quartu\\aligned',
+					Status: 'Ready',
+					'Scheduled Task State': 'Enabled',
+					'Task To Run': 'x.exe',
+					Schedule: SCHEDULING_UNAVAILABLE,
+					'Schedule Type': ONE_TIME_ONLY_MINUTE,
+					'Start Time': '00:00:00',
+					'Repeat: Every': '0 Hour(s), 30 Minute(s)'
+				},
+				{
+					TaskName: '\\Quartu\\every-minute',
+					Status: 'Ready',
+					'Scheduled Task State': 'Enabled',
+					'Task To Run': 'y.exe',
+					Schedule: SCHEDULING_UNAVAILABLE,
+					'Schedule Type': ONE_TIME_ONLY_MINUTE,
+					'Start Time': '00:00:00',
+					'Repeat: Every': '0 Hour(s), 1 Minute(s)'
+				}
+			])
+		);
+		expect(jobs.map((j) => j.cronExpr)).toEqual(['*/30 * * * *', '* * * * *']);
 	});
 
 	it('preserves native schedule and null cron for non-cron triggers', () => {

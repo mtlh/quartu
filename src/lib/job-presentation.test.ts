@@ -38,6 +38,7 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: '2026-01-01T00:00:00.000Z',
 		updatedAt: '2026-01-01T00:00:00.000Z',
 		...overrides

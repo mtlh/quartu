@@ -1,3 +1,5 @@
+import { JITTER_MAX_SECONDS } from '../jitter.ts';
+
 const JSON_BODY_REQUIRED = 'JSON body required.';
 /**
  * Pure request-shape validation for the machine-token write endpoints
@@ -42,6 +44,16 @@ export function validateSyncJob(raw: unknown, index: number): string | null {
 	}
 	if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
 		return `jobs[${index}].enabled must be a boolean.`;
+	}
+	if (raw.jitterSeconds !== undefined && raw.jitterSeconds !== null) {
+		if (
+			typeof raw.jitterSeconds !== 'number' ||
+			!Number.isInteger(raw.jitterSeconds) ||
+			raw.jitterSeconds < 0 ||
+			raw.jitterSeconds > JITTER_MAX_SECONDS
+		) {
+			return `jobs[${index}].jitterSeconds must be a whole number of seconds between 0 and ${JITTER_MAX_SECONDS}.`;
+		}
 	}
 	return null;
 }

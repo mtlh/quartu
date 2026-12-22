@@ -31,7 +31,13 @@ management (single-owner instance) — never remote execution of local commands.
 - **Local jobs, everywhere you have them** — opt-in discovery of `\Quartu\…` Task Scheduler
   tasks on Windows and `# quartu:<segment>`-tagged user-crontab lines on Linux/macOS, plus
   project jobs from a `.quartu.json` file. Nothing outside Quartu's own namespaces is ever
-  discovered, replaced or removed, and the registry starts empty.
+  discovered, replaced or removed, and the registry starts empty. Minute-step Windows
+  schedules are anchored to clock boundaries so `*/30` fires at `:00`/`:30`, and repeating
+  `One Time Only, Minute` tasks scan back to their cron expression.
+- **Jitter** — per-job random delay (seconds, 0–300) on scheduled runs for local jobs
+  (`jitterSeconds` in `.quartu.json` or `quartu add --jitter`; `quartu run --trigger scheduled`
+  waits it) and HTTP/cloud jobs (web form, `quartu add-http --jitter`, API/CLI `jitterSeconds`).
+  Manual runs never wait. Local job jitter is carried through sync/state and shown in the UI/CLI.
 - **Cloud HTTP jobs** — URLs pinged on a cron schedule by the `quartu-cron` Worker: any
   method (GET/POST/PUT/PATCH/DELETE/HEAD), optional request body and headers, per-job
   timeout, and optional expected status or body prefix. Create them from the web form or
@@ -68,8 +74,8 @@ management (single-owner instance) — never remote execution of local commands.
 3. Add jobs, locally or in the cloud:
 
    ```sh
-   quartu add nightly-backup --name "Nightly backup" --cron "0 3 * * *" --cmd backup.cmd --install --sync
-   quartu add-http health-ping --url https://example.com/healthz --cron "*/15 * * * *"
+   quartu add nightly-backup --name "Nightly backup" --cron "0 3 * * *" --cmd backup.cmd --jitter 60 --install --sync
+   quartu add-http health-ping --url https://example.com/healthz --cron "*/15 * * * *" --jitter 30
    quartu list --json
    quartu status
    quartu run <id>   # execute locally, show output locally, report exit code + timing

@@ -30,7 +30,8 @@ const httpJob = {
 	url: HEALTH_URL,
 	timeoutMs: 90_000,
 	expectBodyPrefix: 'ok',
-	headerNames: [CRON_SECRET_HEADER]
+	headerNames: [CRON_SECRET_HEADER],
+	jitterSeconds: 45
 };
 
 const localJob = {
@@ -126,7 +127,8 @@ describe('planImport', () => {
 				timezone: 'UTC',
 				enabled: true,
 				timeoutMs: 90_000,
-				expectBodyPrefix: 'ok'
+				expectBodyPrefix: 'ok',
+				jitterSeconds: 45
 			}
 		]);
 		expect(plan.skipped).toHaveLength(2);

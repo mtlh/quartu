@@ -3,6 +3,7 @@
 	import { tick } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import JobTable from '#lib/components/JobTable.svelte';
+	import { JITTER_MAX_SECONDS } from '#lib/jitter';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -191,6 +192,24 @@
 						aria-describedby="job-timeout-help"
 					/>
 					<span class="field-help" id="job-timeout-help">Seconds, 1–300. Default 60.</span>
+				</div>
+				<div class="field field--jitter">
+					<label for="job-jitter">
+						<span class="field-head">Jitter <span class="field-opt">Optional</span></span>
+					</label>
+					<input
+						class="text mono"
+						id="job-jitter"
+						name="jitter"
+						type="number"
+						min="0"
+						max={JITTER_MAX_SECONDS}
+						placeholder="0"
+						aria-describedby="job-jitter-help"
+					/>
+					<span class="field-help" id="job-jitter-help">
+						Random delay in seconds, 0–{JITTER_MAX_SECONDS}. Default 0.
+					</span>
 				</div>
 			</div>
 		</div>

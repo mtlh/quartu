@@ -7,6 +7,7 @@ import {
 	expandEnvVars,
 	findProjectConfigFile
 } from './paths.js';
+import { JITTER_MAX_SECONDS, JITTER_MIN_SECONDS } from '../../src/lib/jitter.js';
 
 export { CLI_VERSION } from './version.js';
 // Re-exported for existing importers; the definitions live in the
@@ -138,7 +139,11 @@ const projectJobSchema = z.object({
 	cron: z.string().trim().min(1),
 	cmd: z.string().trim().min(1),
 	cwd: z.string().optional(),
-	env: z.record(z.string(), z.string()).optional()
+	env: z.record(z.string(), z.string()).optional(),
+	/** Random delay in seconds applied to scheduled runs (0 disables). */
+	jitterSeconds: z.number().int().min(JITTER_MIN_SECONDS).max(JITTER_MAX_SECONDS).optional(),
+	/** Alias for jitterSeconds in hand-written project configs. */
+	jitter: z.number().int().min(JITTER_MIN_SECONDS).max(JITTER_MAX_SECONDS).optional()
 });
 
 const projectConfigSchema = z.object({
@@ -147,6 +152,11 @@ const projectConfigSchema = z.object({
 
 export type ProjectJob = z.output<typeof projectJobSchema>;
 export type ProjectConfig = z.output<typeof projectConfigSchema>;
+
+/** Effective jitter for a project job (canonical jitterSeconds, else alias). */
+export function projectJobJitterSeconds(job: { jitterSeconds?: number; jitter?: number }): number {
+	return job.jitterSeconds ?? job.jitter ?? 0;
+}
 
 export function parseProjectConfig(raw: unknown): ProjectConfig {
 	const result = projectConfigSchema.safeParse(raw);
@@ -225,6 +235,7 @@ export function upsertProjectJob(
 	};
 	if (job.cwd !== undefined) entry.cwd = job.cwd;
 	if (job.env !== undefined) entry.env = job.env;
+	if (job.jitterSeconds !== undefined) entry.jitterSeconds = job.jitterSeconds;
 	if (existing >= 0) jobs[existing] = entry;
 	else jobs.push(entry);
 	raw.jobs = jobs;

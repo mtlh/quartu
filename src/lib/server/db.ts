@@ -9,6 +9,7 @@ import {
 	REDACTED_HTTP_VALUE,
 	normalizeStoredExpectedStatus,
 	normalizeStoredHttpMethod,
+	normalizeStoredJitterSeconds,
 	redactedHttpBody,
 	validateHttpJob
 } from '#lib/http-job';
@@ -96,6 +97,7 @@ interface JobRow {
 	method: string | null;
 	body: string | null;
 	expected_status: number | null;
+	jitter_seconds?: number | null;
 	cwd: string | null;
 	native_schedule: string | null;
 	enabled: number;
@@ -119,9 +121,12 @@ export {
 	HTTP_TIMEOUT_DEFAULT_MS,
 	HTTP_TIMEOUT_MAX_MS,
 	HTTP_TIMEOUT_MIN_MS,
+	JITTER_MAX_SECONDS,
 	MAX_HTTP_BODY_BYTES,
 	MAX_HTTP_HEADERS,
-	validateHttpJob
+	normalizeStoredJitterSeconds,
+	validateHttpJob,
+	validateJitterSeconds
 } from '#lib/http-job';
 export type { HttpJobInput, HttpMethod, ValidatedHttpJob } from '#lib/http-job';
 
@@ -167,6 +172,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 		body: opts.redactBody === false ? (r.body ?? null) : redactedHttpBody(r.body),
 		bodySet: Boolean(r.body),
 		expectedStatus: normalizeStoredExpectedStatus(r.expected_status),
+		jitterSeconds: normalizeStoredJitterSeconds(r.jitter_seconds),
 		cwd: r.cwd,
 		nativeSchedule: r.native_schedule,
 		enabled: r.enabled === 1,
@@ -665,7 +671,7 @@ export async function createHttpJob(
 			await db
 				.prepare(
 					`UPDATE jobs SET url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
-					 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?,
+					 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?, jitter_seconds = ?,
 					 enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`
 				)
 				.bind(
@@ -678,6 +684,7 @@ export async function createHttpJob(
 					v.method,
 					v.body,
 					v.expectedStatus,
+					v.jitterSeconds,
 					enabled ? 1 : 0,
 					next,
 					now,
@@ -701,8 +708,9 @@ export async function createHttpJob(
 		await db
 			.prepare(
 				`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-				 command, url, headers, timeout_ms, expect_body_prefix, method, body, expected_status, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-				 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
+				 command, url, headers, timeout_ms, expect_body_prefix, method, body, expected_status,
+				 jitter_seconds, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
+				 VALUES (?, ?, 'http', NULL, 'manual', NULL, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, '[]', ?, NULL, ?, ?)`
 			)
 			.bind(
 				id,
@@ -716,6 +724,7 @@ export async function createHttpJob(
 				v.method,
 				v.body,
 				v.expectedStatus,
+				v.jitterSeconds,
 				enabled ? 1 : 0,
 				next,
 				now,
@@ -750,6 +759,8 @@ export interface PatchJobInput {
 	/** Request body as-is; null clears it. Write-only: responses redact it. */
 	body?: string | null;
 	expectedStatus?: number | string | null;
+	/** Random delay before scheduled fires, in whole seconds (HTTP jobs only). */
+	jitterSeconds?: number | string | null;
 }
 
 /**
@@ -780,6 +791,7 @@ export async function patchJob(
 		let method = job.method;
 		let body = job.body;
 		let expectedStatus = job.expectedStatus;
+		let jitterSeconds = job.jitterSeconds;
 		const editsDefinition =
 			patch.name !== undefined ||
 			patch.url !== undefined ||
@@ -791,7 +803,8 @@ export async function patchJob(
 			patch.expectBodyPrefix !== undefined ||
 			patch.method !== undefined ||
 			patch.body !== undefined ||
-			patch.expectedStatus !== undefined;
+			patch.expectedStatus !== undefined ||
+			patch.jitterSeconds !== undefined;
 		if (editsDefinition) {
 			if (job.target !== 'http') {
 				return {
@@ -812,7 +825,8 @@ export async function patchJob(
 				method: patch.method ?? job.method,
 				body: patch.body !== undefined ? patch.body : job.body,
 				expectedStatus:
-					patch.expectedStatus !== undefined ? patch.expectedStatus : job.expectedStatus
+					patch.expectedStatus !== undefined ? patch.expectedStatus : job.expectedStatus,
+				jitterSeconds: patch.jitterSeconds !== undefined ? patch.jitterSeconds : job.jitterSeconds
 			});
 			if ('error' in v) return v;
 			({
@@ -825,14 +839,15 @@ export async function patchJob(
 				expectBodyPrefix,
 				method,
 				body,
-				expectedStatus
+				expectedStatus,
+				jitterSeconds
 			} = v);
 		}
 		const enabled = patch.enabled ?? job.enabled;
 		await db
 			.prepare(
 				`UPDATE jobs SET name = ?, url = ?, cron_expr = ?, timezone = ?, headers = ?, timeout_ms = ?,
-			 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?, enabled = ?,
+			 expect_body_prefix = ?, method = ?, body = ?, expected_status = ?, jitter_seconds = ?, enabled = ?,
 			 next_run_at = CASE WHEN ? = 1 AND ? IS NOT NULL THEN ? ELSE next_run_at END,
 			 updated_at = ? WHERE id = ?`
 			)
@@ -847,6 +862,7 @@ export async function patchJob(
 				method,
 				body,
 				expectedStatus,
+				jitterSeconds,
 				enabled ? 1 : 0,
 				enabled ? 1 : 0,
 				cronExpr,
@@ -1115,6 +1131,8 @@ export interface SyncJobInput {
 	/** Ignored for local syncs (working dirs are local-only metadata). */
 	cwd?: string | null;
 	nativeSchedule?: string | null;
+	/** Local schedule jitter in whole seconds (0 = none). */
+	jitterSeconds?: number | null;
 	nextRunAt?: string | null;
 	lastStatus?: string | null;
 	tags?: string[] | null;
@@ -1158,7 +1176,7 @@ export async function syncJobs(
 	const existingRes = await db
 		.prepare(
 			`SELECT id, source, native_id, name, target, cron_expr, timezone, command_fingerprint,
-			 native_schedule, enabled, tags, next_run_at, last_status, last_run_at
+			 native_schedule, jitter_seconds, enabled, tags, next_run_at, last_status, last_run_at
 			 FROM jobs WHERE machine_id = ? AND source IN (${sources
 					.map(() => '?')
 					.join(',')}) AND native_id IS NOT NULL`
@@ -1174,6 +1192,7 @@ export async function syncJobs(
 			timezone: string;
 			command_fingerprint: string | null;
 			native_schedule: string | null;
+			jitter_seconds: number | null;
 			enabled: number;
 			tags: string;
 			next_run_at: string | null;
@@ -1197,6 +1216,7 @@ export async function syncJobs(
 		// Metadata-only: plaintext command + cwd are never persisted for local
 		// jobs (command column stays '', cwd NULL) — only the fingerprint.
 		const fingerprint = resolveCommandFingerprint(job);
+		const jitterSeconds = normalizeStoredJitterSeconds(job.jitterSeconds);
 		// Change detection for the audit trail only (the UPDATE still runs as
 		// before): compare the fields this sync overwrites, so an unchanged
 		// snapshot produces no audit row.
@@ -1212,6 +1232,7 @@ export async function syncJobs(
 			prior.timezone !== (job.timezone ?? 'UTC') ||
 			prior.command_fingerprint !== fingerprint ||
 			prior.native_schedule !== (job.nativeSchedule ?? null) ||
+			(prior.jitter_seconds ?? 0) !== jitterSeconds ||
 			prior.enabled !== (job.enabled ? 1 : 0) ||
 			prior.tags !== JSON.stringify(job.tags ?? []) ||
 			prior.next_run_at !== nextRunAt ||
@@ -1223,7 +1244,7 @@ export async function syncJobs(
 				db
 					.prepare(
 						`UPDATE jobs SET name=?, target=?, cron_expr=?, timezone=?, command='', command_fingerprint=?, url=?, cwd=NULL,
-						 native_schedule=?, enabled=?, tags=?, next_run_at=?, last_status=?, last_status_code=NULL, updated_at=? WHERE id=?`
+						 native_schedule=?, jitter_seconds=?, enabled=?, tags=?, next_run_at=?, last_status=?, last_status_code=NULL, updated_at=? WHERE id=?`
 					)
 					.bind(
 						job.name,
@@ -1233,6 +1254,7 @@ export async function syncJobs(
 						fingerprint,
 						job.url ?? null,
 						job.nativeSchedule ?? null,
+						jitterSeconds,
 						job.enabled ? 1 : 0,
 						JSON.stringify(job.tags ?? []),
 						nextRunAt,
@@ -1246,8 +1268,8 @@ export async function syncJobs(
 				db
 					.prepare(
 						`INSERT INTO jobs (id, name, target, machine_id, source, native_id, cron_expr, timezone,
-						 command, command_fingerprint, url, cwd, native_schedule, enabled, tags, next_run_at, last_status, created_at, updated_at)
-						 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
+						 command, command_fingerprint, url, cwd, native_schedule, jitter_seconds, enabled, tags, next_run_at, last_status, created_at, updated_at)
+						 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
 					)
 					.bind(
 						id,
@@ -1261,6 +1283,7 @@ export async function syncJobs(
 						fingerprint,
 						job.url ?? null,
 						job.nativeSchedule ?? null,
+						jitterSeconds,
 						job.enabled ? 1 : 0,
 						JSON.stringify(job.tags ?? []),
 						nextRunAt,
@@ -1538,6 +1561,8 @@ export interface ExportJob {
 	method: Job['method'];
 	/** HTTP jobs only: exact expected status or null (not a secret). */
 	expectedStatus: number | null;
+	/** Random delay applied to scheduled fires, whole seconds (0 = none). */
+	jitterSeconds: number;
 	/**
 	 * Whether the job carries a request body. The body itself is a secret and
 	 * is NEVER exported (only this "set" indicator) — re-supply it on import.
@@ -1602,6 +1627,7 @@ export async function buildRegistryExport(
 			expectBodyPrefix: j.expectBodyPrefix,
 			method: j.method,
 			expectedStatus: j.expectedStatus,
+			jitterSeconds: j.jitterSeconds,
 			bodySet: j.bodySet,
 			headerNames: Object.keys(j.headers)
 		})),

@@ -57,4 +57,10 @@ describe('diffJobs', () => {
 		expect(diff.changed).toEqual([]);
 		expect(diff.unchanged).toBe(1);
 	});
+
+	it('detects a jitterSeconds change', () => {
+		const prev = snapshotState([job({})], {});
+		const diff = diffJobs(prev, [job({ jitterSeconds: 30 })]);
+		expect(diff.changed).toEqual(['\\A']);
+	});
 });

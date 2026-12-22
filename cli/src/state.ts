@@ -130,7 +130,8 @@ function comparable(j: StateJobSnapshot): string {
 		fingerprint,
 		j.enabled,
 		j.source,
-		j.target
+		j.target,
+		j.jitterSeconds ?? 0
 	]);
 }
 

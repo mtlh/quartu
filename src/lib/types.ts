@@ -40,6 +40,8 @@ export interface Job {
 	bodySet: boolean;
 	/** HTTP jobs only: exact expected response status, or null for the legacy 2xx/3xx rule. */
 	expectedStatus: number | null;
+	/** Random delay in seconds applied to scheduled fires only (0 = off). */
+	jitterSeconds: number;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;
