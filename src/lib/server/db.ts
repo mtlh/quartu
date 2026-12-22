@@ -32,6 +32,7 @@ import {
 	STATS_WINDOW_DAYS
 } from '#lib/run-stats';
 import { httpStatusCodeFromRun, normalizeHttpStatusCode } from '#lib/status-code';
+import { nextRunAtAfterLast } from '#lib/run-order';
 import type {
 	AuditActorKind,
 	AuditEvent,
@@ -171,7 +172,7 @@ function rowToJob(r: JobRow, opts: { redactHeaders?: boolean; redactBody?: boole
 		enabled: r.enabled === 1,
 		tags,
 		lastRunAt: r.last_run_at,
-		nextRunAt: r.next_run_at,
+		nextRunAt: nextRunAtAfterLast(r.next_run_at, r.last_run_at),
 		lastStatus: (r.last_status as JobStatus) ?? null,
 		lastStatusCode:
 			normalizeHttpStatusCode(r.last_status_code) ??
@@ -1157,7 +1158,7 @@ export async function syncJobs(
 	const existingRes = await db
 		.prepare(
 			`SELECT id, source, native_id, name, target, cron_expr, timezone, command_fingerprint,
-			 native_schedule, enabled, tags, next_run_at, last_status
+			 native_schedule, enabled, tags, next_run_at, last_status, last_run_at
 			 FROM jobs WHERE machine_id = ? AND source IN (${sources
 					.map(() => '?')
 					.join(',')}) AND native_id IS NOT NULL`
@@ -1177,6 +1178,7 @@ export async function syncJobs(
 			tags: string;
 			next_run_at: string | null;
 			last_status: string | null;
+			last_run_at: string | null;
 		}>();
 	const existingByKey = new Map<string, string>();
 	const existingRowByKey = new Map<string, NonNullable<typeof existingRes.results>[number]>();
@@ -1199,6 +1201,9 @@ export async function syncJobs(
 		// before): compare the fields this sync overwrites, so an unchanged
 		// snapshot produces no audit row.
 		const prior = existingRowByKey.get(`${source}\0${job.nativeId}`);
+		// Never let a stale native snapshot overwrite the registry with a next
+		// run that is already before/equal to the last recorded run.
+		const nextRunAt = nextRunAtAfterLast(job.nextRunAt ?? null, prior?.last_run_at ?? null);
 		if (!prior) addedCount++;
 		else if (
 			prior.name !== job.name ||
@@ -1209,7 +1214,7 @@ export async function syncJobs(
 			prior.native_schedule !== (job.nativeSchedule ?? null) ||
 			prior.enabled !== (job.enabled ? 1 : 0) ||
 			prior.tags !== JSON.stringify(job.tags ?? []) ||
-			prior.next_run_at !== (job.nextRunAt ?? null) ||
+			prior.next_run_at !== nextRunAt ||
 			prior.last_status !== (job.lastStatus ?? null)
 		)
 			changedCount++;
@@ -1230,7 +1235,7 @@ export async function syncJobs(
 						job.nativeSchedule ?? null,
 						job.enabled ? 1 : 0,
 						JSON.stringify(job.tags ?? []),
-						job.nextRunAt ?? null,
+						nextRunAt,
 						job.lastStatus ?? null,
 						now,
 						id
@@ -1258,7 +1263,7 @@ export async function syncJobs(
 						job.nativeSchedule ?? null,
 						job.enabled ? 1 : 0,
 						JSON.stringify(job.tags ?? []),
-						job.nextRunAt ?? null,
+						nextRunAt,
 						job.lastStatus ?? null,
 						now,
 						now
@@ -1441,13 +1446,33 @@ export async function recordRun(
 		async () => {
 			const job = await db
 				.prepare(
-					'SELECT id FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1'
+					`SELECT id, cron_expr, timezone, enabled, next_run_at
+					 FROM jobs WHERE machine_id = ? AND native_id = ? ORDER BY created_at DESC LIMIT 1`
 				)
 				.bind(input.machineId, input.nativeId)
-				.first<{ id: string }>();
+				.first<{
+					id: string;
+					cron_expr: string | null;
+					timezone: string | null;
+					enabled: number;
+					next_run_at: string | null;
+				}>();
 			if (!job) return null;
 			const id = crypto.randomUUID();
 			const now = new Date().toISOString();
+			// Local runs report timing only; advance the next-run preview here
+			// (mirroring quartu-cron for HTTP jobs) so a completed cron job never
+			// keeps showing the instant that just fired. Non-cron native jobs have
+			// no reusable expression: keep a still-future snapshot, else clear it
+			// until the next sync refreshes it from the native scheduler.
+			const finished = new Date(input.finishedAt);
+			const from = Number.isNaN(finished.getTime()) ? new Date(now) : finished;
+			let nextRunAt: string | null = null;
+			if (job.enabled === 1 && job.cron_expr) {
+				nextRunAt = nextRun(job.cron_expr, job.timezone || 'UTC', from);
+			} else if (job.next_run_at) {
+				nextRunAt = nextRunAtAfterLast(job.next_run_at, input.startedAt);
+			}
 			// Insert + job update are independent writes — one batch, one round trip.
 			await db.batch([
 				db
@@ -1471,9 +1496,9 @@ export async function recordRun(
 				db
 					// Local runs have no HTTP status — clear any stale code from an earlier HTTP run.
 					.prepare(
-						'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = NULL, updated_at = ? WHERE id = ?'
+						'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = NULL, next_run_at = ?, updated_at = ? WHERE id = ?'
 					)
-					.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', now, job.id)
+					.bind(input.startedAt, input.exitCode === 0 ? 'ok' : 'failed', nextRunAt, now, job.id)
 			]);
 			return id;
 		}
