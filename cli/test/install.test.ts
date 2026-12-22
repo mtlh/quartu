@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
 	buildCreateArgs,
@@ -134,11 +135,10 @@ describe('run command quoting', () => {
 
 describe('hidden background runner', () => {
 	it('puts the per-job launcher under the Quartu tasks directory', () => {
-		expect(hiddenRunnerDir('C:\\Users\\me\\.quartu')).toBe('C:\\Users\\me\\.quartu\\tasks');
-		expect(hiddenRunnerScriptPath('hello', 'C:\\Users\\me\\.quartu')).toBe(
-			'C:\\Users\\me\\.quartu\\tasks\\hello.vbs'
-		);
-		expect(hiddenRunnerScriptPath('../evil', 'C:\\cfg')).toBe('C:\\cfg\\tasks\\evil.vbs');
+		const configDir = 'C:\\Users\\me\\.quartu';
+		expect(hiddenRunnerDir(configDir)).toBe(join(configDir, 'tasks'));
+		expect(hiddenRunnerScriptPath('hello', configDir)).toBe(join(configDir, 'tasks', 'hello.vbs'));
+		expect(hiddenRunnerScriptPath('../evil', 'C:\\cfg')).toBe(join('C:\\cfg', 'tasks', 'evil.vbs'));
 	});
 
 	it('runs the launcher through wscript.exe (GUI subsystem, no console window)', () => {
