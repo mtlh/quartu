@@ -167,6 +167,59 @@ export interface ScheduleFields {
 	startTime?: string;
 	days?: string;
 	months?: string;
+	/** Windows "Repeat: Every" cell, e.g. "0 Hour(s), 30 Minute(s)". */
+	repeatEvery?: string;
+}
+
+/** Parse Windows Repeat: Every ("H Hour(s), M Minute(s)") into total minutes. */
+export function repeatEveryToMinutes(value: string | undefined): number | null {
+	if (!value) return null;
+	const trimmed = value.trim();
+	if (!trimmed || /^disabled$/i.test(trimmed) || /^none$/i.test(trimmed)) return null;
+	const hours = trimmed.match(/(\d+)\s*hour/i);
+	const minutes = trimmed.match(/(\d+)\s*minute/i);
+	if (!hours && !minutes) return null;
+	const total = (hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0);
+	return total > 0 ? total : null;
+}
+
+/**
+ * Convert a Windows repeating-minute trigger (start time + Repeat: Every N
+ * minutes) to an honest 5-field cron expression. Handles intervals that fit
+ * within an hour (including non-zero start offsets, e.g. 00:55 every 30 min
+ * -> 25,55 * * * *) and whole-hour multiples that divide a day.
+ */
+function repeatingMinutesToCron(
+	totalMinutes: number,
+	start: { hour: number; minute: number }
+): string | null {
+	if (totalMinutes < 60) {
+		if (60 % totalMinutes !== 0) return null;
+		const minuteOffset = start.minute % totalMinutes;
+		const minuteField =
+			totalMinutes === 1
+				? '*'
+				: minuteOffset === 0
+					? `*/${totalMinutes}`
+					: Array.from(
+							{ length: 60 / totalMinutes },
+							(_, i) => minuteOffset + i * totalMinutes
+						).join(',');
+		if (!minuteField) return null;
+		return `${minuteField} * * * *`;
+	}
+	if (totalMinutes % 60 !== 0) return null;
+	const stepHours = totalMinutes / 60;
+	if (stepHours === 1) return `${start.minute} * * * *`;
+	if (stepHours >= 24 || 24 % stepHours !== 0) return null;
+	const hourField =
+		start.hour % stepHours === 0
+			? `*/${stepHours}`
+			: Array.from({ length: 24 / stepHours }, (_, i) => start.hour + i * stepHours)
+					.filter((h) => h < 24)
+					.sort((a, b) => a - b)
+					.join(',');
+	return `${start.minute} ${hourField} * * *`;
 }
 
 /** Best-effort Schedule Type -> cron. Returns null when not safely mappable. */
@@ -176,6 +229,11 @@ export function scheduleToCron(fields: ScheduleFields): string | null {
 	if (!start) return null;
 	const time = `${start.minute} ${start.hour}`;
 
+	if (type.startsWith('one time only') && type.includes('minute')) {
+		const repeatMinutes = repeatEveryToMinutes(fields.repeatEvery);
+		if (repeatMinutes === null) return null;
+		return repeatingMinutesToCron(repeatMinutes, start);
+	}
 	if (type.startsWith('daily')) {
 		const days = (fields.days ?? '').trim();
 		const every = days.match(/every\s+(\d+)\s+day/i);
@@ -255,13 +313,21 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 		const enabled = !/disabled/i.test(status) && !/disabled/i.test(scheduledState);
 		const scheduleType = get(row, 'Schedule Type');
 		const schedule = get(row, 'Schedule');
-		const nativeSchedule = schedule ? `${scheduleType}: ${schedule}`.trim() : scheduleType;
+		const repeatEvery = get(row, 'Repeat: Every');
+		const scheduleDetail = /scheduling data is not available/i.test(schedule) ? '' : schedule;
+		const repeatDetail = repeatEvery && !/^n\/a$/i.test(repeatEvery) ? `every ${repeatEvery}` : '';
+		const nativeSchedule = scheduleDetail
+			? `${scheduleType}: ${scheduleDetail}`.trim()
+			: repeatDetail
+				? `${scheduleType} (${repeatDetail})`.trim()
+				: scheduleType;
 		const cronExpr = scheduleToCron({
 			scheduleType,
 			schedule,
 			startTime: get(row, 'Start Time'),
 			days: get(row, 'Days'),
-			months: get(row, 'Months')
+			months: get(row, 'Months'),
+			repeatEvery
 		});
 		const name = nativeId.split(/[\\/]/).filter(Boolean).pop() ?? nativeId;
 		const lastResult = get(row, 'Last Result');
@@ -314,6 +380,7 @@ export function toSyncJob(job: ScannedJob): SyncJobInput {
 		target: 'local',
 		nextRunAt: job.nextRunAt,
 		lastStatus: job.lastStatus,
-		nativeSchedule: job.nativeSchedule
+		nativeSchedule: job.nativeSchedule,
+		jitterSeconds: job.jitterSeconds ?? 0
 	};
 }

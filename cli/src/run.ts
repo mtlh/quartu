@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expandEnvInRecord, expandEnvVars } from './paths.js';
 import type { ProjectJob } from './config.js';
+import { normalizeStoredJitterSeconds, randomJitterDelayMs } from '../../src/lib/jitter.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -140,6 +141,26 @@ export interface ResolvedRunJob {
 	command: string;
 	cwd?: string;
 	env?: Record<string, string>;
+	/** Random delay in whole seconds for scheduled triggers (0 = none). */
+	jitterSeconds?: number;
+}
+
+/** Random delay to apply before a scheduled local run (0 when jitter is unset). */
+export function scheduledJitterDelayMs(
+	jitterSeconds: number | null | undefined,
+	random: () => number = Math.random
+): number {
+	return randomJitterDelayMs(jitterSeconds, random);
+}
+
+/** Alias used by the run command; random delay in ms for one scheduled run. */
+export const jitterDelayMs = scheduledJitterDelayMs;
+
+export async function sleepMs(ms: number): Promise<void> {
+	if (!Number.isFinite(ms) || ms <= 0) return;
+	await new Promise<void>((resolve) => {
+		setTimeout(resolve, ms);
+	});
 }
 
 export function truncateOutput(text: string, max = 8000): string {
@@ -172,21 +193,33 @@ export function resolveRunJob(
 			name: byProject.name,
 			command: byProject.cmd,
 			cwd: byProject.cwd,
-			env: byProject.env
+			env: byProject.env,
+			jitterSeconds: byProject.jitterSeconds ?? byProject.jitter ?? 0
 		};
 	}
 	if (state) {
 		const jobs = stateJobs;
 		const byNative = jobs.find((j) => j.nativeId === id || j.name === id);
 		if (byNative)
-			return { id: byNative.nativeId, name: byNative.name, command: byNative.command ?? '' };
+			return {
+				id: byNative.nativeId,
+				name: byNative.name,
+				command: byNative.command ?? '',
+				jitterSeconds: normalizeStoredJitterSeconds(byNative.jitterSeconds)
+			};
 		// Match by server job id if known locally.
 		const nativeForServerId = Object.entries(state.jobIds).find(([, v]) => v === id)?.[0];
 		if (nativeForServerId) {
 			const j = Object.hasOwn(state.jobs, nativeForServerId)
 				? state.jobs[nativeForServerId]
 				: undefined;
-			if (j) return { id: j.nativeId, name: j.name, command: j.command ?? '' };
+			if (j)
+				return {
+					id: j.nativeId,
+					name: j.name,
+					command: j.command ?? '',
+					jitterSeconds: normalizeStoredJitterSeconds(j.jitterSeconds)
+				};
 		}
 	}
 	return null;

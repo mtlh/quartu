@@ -8,6 +8,7 @@ import {
 	parseHeaderFlags,
 	parseHttpBodyFlag,
 	parseHttpMethodFlag,
+	parseJitterFlag,
 	QuartuClient,
 	sparkline,
 	type RegistryJob
@@ -45,6 +46,7 @@ const job = {
 	body: '•••',
 	bodySet: true,
 	expectedStatus: 201,
+	jitterSeconds: 0,
 	cwd: null,
 	nativeSchedule: null,
 	enabled: true,
@@ -98,6 +100,7 @@ describe('registry client (web parity)', () => {
 			method: 'POST',
 			body: '{"hello":"world"}',
 			expectedStatus: 201,
+			jitterSeconds: 25,
 			ifNotExists: true
 		});
 		expect(created.created).toBe(true);
@@ -111,6 +114,7 @@ describe('registry client (web parity)', () => {
 			method: 'POST',
 			body: '{"hello":"world"}',
 			expectedStatus: 201,
+			jitterSeconds: 25,
 			ifNotExists: true
 		});
 		// Server responses never carry real header values back.
@@ -193,6 +197,16 @@ describe('add-http method/body/expect-status flag parsing', () => {
 		expect(parseExpectStatusFlag(' 404 ')).toBe(404);
 		for (const bad of ['99', '600', 'abc', '200.5', '']) {
 			expect(() => parseExpectStatusFlag(bad), bad).toThrow(/--expect-status/);
+		}
+	});
+
+	it('parseJitterFlag accepts whole seconds 0–300 only', () => {
+		expect(parseJitterFlag(undefined)).toBeUndefined();
+		expect(parseJitterFlag('0')).toBe(0);
+		expect(parseJitterFlag(' 45 ')).toBe(45);
+		expect(parseJitterFlag('300')).toBe(300);
+		for (const bad of ['-1', '301', '1.5', 'abc', '']) {
+			expect(() => parseJitterFlag(bad), bad).toThrow(/--jitter/);
 		}
 	});
 

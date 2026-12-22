@@ -2,7 +2,15 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoundedCapture, MAX_CAPTURE_CHARS, executeRun, truncateOutput } from '../src/run.js';
+import {
+	BoundedCapture,
+	MAX_CAPTURE_CHARS,
+	executeRun,
+	jitterDelayMs,
+	resolveRunJob,
+	scheduledJitterDelayMs,
+	truncateOutput
+} from '../src/run.js';
 
 const HEAD_MARKER = 'HEAD-MARKER';
 const TAIL_MARKER = 'TAIL-MARKER';
@@ -53,6 +61,62 @@ describe('BoundedCapture', () => {
 		c.append('x'.repeat(5000) + 'end');
 		expect(c.length).toBeLessThanOrEqual(1000);
 		expect(c.toString().endsWith('end')).toBe(true);
+	});
+});
+
+describe('scheduled jitter delay', () => {
+	it('is zero when jitter is unset/0 and stays within the configured window', () => {
+		expect(jitterDelayMs(undefined)).toBe(0);
+		expect(jitterDelayMs(0)).toBe(0);
+		expect(scheduledJitterDelayMs(30, () => 0)).toBe(0);
+		expect(scheduledJitterDelayMs(30, () => 0.999999)).toBe(30_000);
+		for (let i = 0; i <= 100; i++) {
+			const delay = jitterDelayMs(30, () => i / 100);
+			expect(delay).toBeGreaterThanOrEqual(0);
+			expect(delay).toBeLessThanOrEqual(30_000);
+			expect(delay % 1000).toBe(0);
+		}
+	});
+
+	it('carries jitterSeconds from project jobs and state snapshots', () => {
+		const project = resolveRunJob('a', {
+			projectJobs: [
+				{ id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'x.exe', jitterSeconds: 30 },
+				{ id: 'b', name: 'B', cron: '0 3 * * *', cmd: 'y.exe', jitter: 15 }
+			]
+		});
+		expect(project?.jitterSeconds).toBe(30);
+		expect(
+			resolveRunJob('b', {
+				projectJobs: [
+					{ id: 'a', name: 'A', cron: '0 3 * * *', cmd: 'x.exe' },
+					{ id: 'b', name: 'B', cron: '0 3 * * *', cmd: 'y.exe', jitter: 15 }
+				]
+			})?.jitterSeconds
+		).toBe(15);
+		const state = {
+			version: 1 as const,
+			machineId: null,
+			syncedAt: null,
+			serverUrl: null,
+			jobs: {
+				'\\Quartu\\s': {
+					nativeId: '\\Quartu\\s',
+					name: 's',
+					cronExpr: '0 3 * * *',
+					timezone: 'UTC',
+					command: 'x.exe',
+					enabled: true,
+					source: 'imported' as const,
+					target: 'local' as const,
+					nextRunAt: null,
+					lastStatus: null,
+					jitterSeconds: 20
+				}
+			},
+			jobIds: {}
+		};
+		expect(resolveRunJob('\\Quartu\\s', { state })?.jitterSeconds).toBe(20);
 	});
 });
 

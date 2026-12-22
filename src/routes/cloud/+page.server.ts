@@ -30,6 +30,7 @@ export const actions: Actions = {
 		}
 		const timeoutRaw = stringifyValue(form.get('timeout') ?? '').trim();
 		const expectedStatusRaw = stringifyValue(form.get('expectedStatus') ?? '').trim();
+		const jitterRaw = stringifyValue(form.get('jitter') ?? '').trim();
 		const bodyRaw = stringifyValue(form.get('body') ?? '');
 		const input = {
 			name: stringifyValue(form.get('name') ?? ''),
@@ -42,7 +43,8 @@ export const actions: Actions = {
 			method: stringifyValue(form.get('method') ?? '').trim() || undefined,
 			// Body is sent as-is (no trimming); empty means no body.
 			body: bodyRaw || undefined,
-			...(expectedStatusRaw ? { expectedStatus: Number(expectedStatusRaw) } : {})
+			...(expectedStatusRaw ? { expectedStatus: Number(expectedStatusRaw) } : {}),
+			...(jitterRaw ? { jitterSeconds: jitterRaw } : {})
 		};
 		const v = validateHttpJob(input);
 		if ('error' in v) return fail(400, { error: v.error });

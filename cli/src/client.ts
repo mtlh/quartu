@@ -6,6 +6,7 @@ import {
 	validateExpectedStatus,
 	validateHttpMethod
 } from '../../src/lib/http-job.js';
+import { JITTER_MAX_SECONDS, validateJitterSeconds } from '../../src/lib/jitter.js';
 import type { HttpMethod } from '../../src/lib/http-job.js';
 import { ConfigError, expandEnvVars, machineOsLabel } from './paths.js';
 import { CLI_VERSION } from './version.js';
@@ -57,6 +58,7 @@ export type { HttpMethod };
 export {
 	HTTP_TIMEOUT_MAX_MS,
 	HTTP_TIMEOUT_MIN_MS,
+	JITTER_MAX_SECONDS,
 	REDACTED_HTTP_VALUE
 } from '../../src/lib/http-job.js';
 
@@ -68,6 +70,23 @@ export function parseHttpMethodFlag(raw: string | undefined): HttpMethod | undef
 		throw new ConfigError(`Invalid --method "${raw}" (expected one of ${HTTP_METHODS.join(', ')})`);
 	}
 	return result.method;
+}
+
+/** Validate a --jitter flag (whole seconds 0..JITTER_MAX_SECONDS); undefined stays undefined. */
+export function parseJitterFlag(raw: string | undefined): number | undefined {
+	if (raw === undefined) return undefined;
+	if (!raw.trim()) {
+		throw new ConfigError(
+			`Invalid --jitter "${raw}" (expected whole seconds 0–${JITTER_MAX_SECONDS})`
+		);
+	}
+	const result = validateJitterSeconds(raw);
+	if ('error' in result) {
+		throw new ConfigError(
+			`Invalid --jitter "${raw}" (expected whole seconds 0–${JITTER_MAX_SECONDS})`
+		);
+	}
+	return result.jitterSeconds;
 }
 
 /** Validate a --expect-status flag; undefined stays undefined (server default: 2xx/3xx rule). */
@@ -125,6 +144,8 @@ export interface SyncJobInput {
 	target: 'local';
 	nextRunAt: string | null;
 	lastStatus: string | null;
+	/** Random delay before scheduled fires, whole seconds (0 = none). */
+	jitterSeconds?: number;
 	/** Verbatim native schedule (e.g. Task Scheduler trigger text); server binds it. */
 	nativeSchedule?: string | null;
 }
@@ -204,6 +225,8 @@ export interface RegistryJob {
 	bodySet: boolean;
 	/** HTTP jobs: exact expected response status, or null for the 2xx/3xx rule. */
 	expectedStatus: number | null;
+	/** Random delay in seconds applied to scheduled fires (0 = none). */
+	jitterSeconds: number;
 	cwd: string | null;
 	nativeSchedule: string | null;
 	enabled: boolean;
@@ -342,6 +365,8 @@ export interface CreateHttpJobInput {
 	method?: string;
 	body?: string | null;
 	expectedStatus?: number | null;
+	/** Random delay before scheduled fires, whole seconds (0 = none). */
+	jitterSeconds?: number;
 	/** Upsert-by-name is the default; leave an existing job untouched instead. */
 	ifNotExists?: boolean;
 }
@@ -364,6 +389,8 @@ export interface PatchJobInput {
 	method?: string;
 	body?: string | null;
 	expectedStatus?: number | null;
+	/** Random delay before scheduled fires, whole seconds (0 = none). */
+	jitterSeconds?: number | null;
 }
 
 export class QuartuApiError extends Error {

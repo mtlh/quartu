@@ -112,7 +112,8 @@ interface SyncSummary {
 }
 
 async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSummary> {
-	const { loadMachineConfig, loadProjectConfig } = await import('./config.js');
+	const { loadMachineConfig, loadProjectConfig, projectJobJitterSeconds } =
+		await import('./config.js');
 	const { commandFingerprint, QuartuClient, heartbeatPayload } = await import('./client.js');
 	const { defaultStatePath, diffJobs, loadState, saveState, snapshotState } =
 		await import('./state.js');
@@ -122,10 +123,20 @@ async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSumma
 	const { toSyncJob, localTimeZone } = await import('./scan-windows.js');
 	const scannedTasks = await scanNativeTasks();
 	const project = loadProjectConfig(opts.config);
+	const projectJobs = project?.config.jobs ?? [];
 	const covered = new Set(scannedTasks.flatMap((j) => [j.nativeId, j.name]));
 	const localJobs: StateJobSnapshot[] = [
-		...scannedTasks.map((t) => ({ ...toSyncJob(t), command: t.command })),
-		...(project?.config.jobs ?? [])
+		...scannedTasks.map((t) => {
+			const matchingProjectJob = projectJobs.find(
+				(j) => j.id === t.nativeId || j.id === t.name || j.name === t.name
+			);
+			return {
+				...toSyncJob(t),
+				command: t.command,
+				jitterSeconds: projectJobJitterSeconds(matchingProjectJob ?? {})
+			};
+		}),
+		...projectJobs
 			.filter((j) => !covered.has(j.id) && !covered.has(j.name))
 			.map((j) => ({
 				nativeId: j.id,
@@ -134,6 +145,7 @@ async function performSync(opts: GlobalOpts, dryRun: boolean): Promise<SyncSumma
 				timezone: localTimeZone(),
 				commandFingerprint: commandFingerprint(j.cmd),
 				command: j.cmd,
+				jitterSeconds: projectJobJitterSeconds(j),
 				enabled: true,
 				source: 'imported' as const,
 				target: 'local' as const,
@@ -916,12 +928,19 @@ export function createProgram(): Command {
 		try {
 			const project = loadProjectConfig(opts.config);
 			const state = loadState(defaultStatePath());
-			const { resolveRunJob, executeRun } = await import('./run.js');
+			const { resolveRunJob, executeRun, jitterDelayMs, sleepMs } = await import('./run.js');
 			const job = resolveRunJob(id, { projectJobs: project?.config.jobs ?? [], state });
 			if (!job) {
 				throw new ConfigError(
 					`Job not found locally: ${id} (check .quartu.json or run \`quartu sync\` first)`
 				);
+			}
+			if (trigger === 'scheduled' && (job.jitterSeconds ?? 0) > 0) {
+				const delayMs = jitterDelayMs(job.jitterSeconds);
+				if (delayMs > 0) {
+					info(opts, `Jitter: delaying ${job.id} by ${delayMs / 1000}s…`);
+					await sleepMs(delayMs);
+				}
 			}
 			info(opts, `Running ${job.id}…`);
 			const result = await executeRun(job, { timeoutMs });
@@ -1232,7 +1251,8 @@ export function createProgram(): Command {
 	showCmd.action(async (id: string, _options: unknown, cmd: Command) => {
 		const opts = mergedOpts(cmd);
 		try {
-			const { ConfigError, loadProjectConfig, tryLoadMachineConfig } = await import('./config.js');
+			const { ConfigError, loadProjectConfig, projectJobJitterSeconds, tryLoadMachineConfig } =
+				await import('./config.js');
 			const { defaultStatePath, loadState } = await import('./state.js');
 			const { QuartuClient, REDACTED_HTTP_VALUE, sparkline } = await import('./client.js');
 			const config = tryLoadMachineConfig(opts.config);
@@ -1251,6 +1271,9 @@ export function createProgram(): Command {
 					process.stdout.write(
 						`  Schedule: ${j.cronExpr ?? j.nativeSchedule ?? '—'} (${j.timezone})\n`
 					);
+					if (j.jitterSeconds > 0) {
+						process.stdout.write(`  Jitter: up to ${j.jitterSeconds}s random delay\n`);
+					}
 					process.stdout.write(
 						`  ${j.target === 'http' ? 'URL' : 'Command'}: ${j.url ?? (j.commandFingerprint ? `withheld on ${j.machineName ?? 'your machine'} · sha256:${j.commandFingerprint.slice(0, 8)}…` : 'withheld — local only')}\n`
 					);
@@ -1325,6 +1348,8 @@ export function createProgram(): Command {
 			} else if (!opts.quiet) {
 				process.stdout.write(`${job.name}\n`);
 				process.stdout.write(`  Schedule: ${pj ? pj.cron : (sj?.cronExpr ?? '—')}\n`);
+				const jitter = pj ? projectJobJitterSeconds(pj) : (sj?.jitterSeconds ?? 0);
+				if (jitter > 0) process.stdout.write(`  Jitter: up to ${jitter}s on scheduled runs\n`);
 				process.stdout.write(`  Command: ${pj ? pj.cmd : (sj?.command ?? 'withheld')}\n`);
 			}
 		} catch (e) {
@@ -1390,6 +1415,7 @@ export function createProgram(): Command {
 			'environment entry, repeatable',
 			(v: string, prev?: string[]) => [...(prev ?? []), v]
 		)
+		.option('--jitter <seconds>', 'random delay before each scheduled run, 0–300 (default 0)')
 		.option('--install', 'also create the native Quartu scheduler entry for this job')
 		.option('--sync', 'also sync to the registry after adding/installing')
 		.option('--force', 'overwrite an existing job with this id')
@@ -1406,6 +1432,7 @@ export function createProgram(): Command {
 			name?: string;
 			cwd?: string;
 			env?: string[];
+			jitter?: string;
 			install?: boolean;
 			sync?: boolean;
 			force?: boolean;
@@ -1426,13 +1453,16 @@ export function createProgram(): Command {
 				env[entry.slice(0, eq)] = entry.slice(eq + 1);
 			}
 			const path = local.out ?? defaultProjectConfigPath();
+			const { parseJitterFlag } = await import('./client.js');
+			const jitterSeconds = parseJitterFlag(local.jitter);
 			const job: ProjectJob = {
 				id,
 				name: local.name ?? id,
 				cron: local.cron,
 				cmd: local.cmd,
 				...(local.cwd !== undefined ? { cwd: local.cwd } : {}),
-				...(Object.keys(env).length > 0 ? { env } : {})
+				...(Object.keys(env).length > 0 ? { env } : {}),
+				...(jitterSeconds !== undefined ? { jitterSeconds } : {})
 			};
 			const { replaced } = upsertProjectJob(path, job, { replace: local.force === true });
 			info(opts, `${replaced ? 'Updated' : 'Added'} job ${id} in ${path}`);
@@ -1484,6 +1514,7 @@ export function createProgram(): Command {
 			(v: string, prev?: string[]) => [...(prev ?? []), v]
 		)
 		.option('--timeout <seconds>', 'per-run fetch timeout in seconds, 1–300 (default 60)')
+		.option('--jitter <seconds>', 'random delay before each scheduled fire, 0–300 (default 0)')
 		.option('--method <method>', 'HTTP method: GET, POST, PUT, PATCH, DELETE or HEAD (default GET)')
 		.option(
 			'--body <text>',
@@ -1512,6 +1543,7 @@ export function createProgram(): Command {
 			timezone?: string;
 			header?: string[];
 			timeout?: string;
+			jitter?: string;
 			method?: string;
 			body?: string;
 			data?: string;
@@ -1529,7 +1561,8 @@ export function createProgram(): Command {
 				parseExpectStatusFlag,
 				parseHeaderFlags,
 				parseHttpBodyFlag,
-				parseHttpMethodFlag
+				parseHttpMethodFlag,
+				parseJitterFlag
 			} = await import('./client.js');
 			const cronError = cronValidationError(local.cron);
 			if (cronError) throw new ConfigError(`Invalid cron expression: ${local.cron} — ${cronError}`);
@@ -1561,6 +1594,7 @@ export function createProgram(): Command {
 				);
 			}
 			const expectedStatus = parseExpectStatusFlag(local.expectStatus);
+			const jitterSeconds = parseJitterFlag(local.jitter);
 			let timeoutSeconds: number | undefined;
 			if (local.timeout !== undefined) {
 				timeoutSeconds = Number(local.timeout);
@@ -1587,6 +1621,7 @@ export function createProgram(): Command {
 				method,
 				...(body !== undefined ? { body } : {}),
 				...(expectedStatus !== undefined ? { expectedStatus } : {}),
+				...(jitterSeconds !== undefined ? { jitterSeconds } : {}),
 				...(local.expectBodyPrefix !== undefined
 					? { expectBodyPrefix: local.expectBodyPrefix }
 					: {}),
@@ -1602,9 +1637,10 @@ export function createProgram(): Command {
 				const bodyNote = job.bodySet || job.body ? ' body:set' : '';
 				const expectedStatus = withDefault<number | null>(job.expectedStatus, null);
 				const expectStatusNote = expectedStatus !== null ? ` expect-status:${expectedStatus}` : '';
+				const jitterNote = job.jitterSeconds > 0 ? ` jitter:${job.jitterSeconds}s` : '';
 				const responseMethod = withDefault(job.method, method);
 				process.stdout.write(
-					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${responseMethod} ${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote}${bodyNote}${expectStatusNote} id ${job.id}\n`
+					`${created ? 'Created' : 'Updated'} HTTP job ${job.name} (${responseMethod} ${job.cronExpr} ${job.timezone} → ${job.url}) timeout ${job.timeoutMs / 1000}s${headerNote}${bodyNote}${expectStatusNote}${jitterNote} id ${job.id}\n`
 				);
 			}
 		} catch (e) {

@@ -6,7 +6,7 @@
  * Deploy separately from the web app:
  *   npx wrangler deploy -c workers/cron/wrangler.jsonc
  */
-import { cronMatches, nextRun, sameWallMinute } from '../../../src/lib/cron.ts';
+import { nextRun, sameWallMinute } from '../../../src/lib/cron.ts';
 import {
 	buildHttpRequestInit,
 	HTTP_TIMEOUT_DEFAULT_MS,
@@ -17,6 +17,8 @@ import {
 	normalizeStoredHttpMethod,
 	parseJobHeaders
 } from '../../../src/lib/http-job.ts';
+import { findJitteredOccurrence } from '../../../src/lib/jitter-schedule.ts';
+import { normalizeStoredJitterSeconds } from '../../../src/lib/jitter.ts';
 import { normalizeHttpStatusCode } from '../../../src/lib/status-code.ts';
 import {
 	collectTelemetryEnv,
@@ -45,6 +47,8 @@ interface DueJob {
 	/** Raw request body (may be a secret; never logged). */
 	body: string | null;
 	expected_status: number | null;
+	/** Per-job random delay before scheduled fires, whole seconds (0 = none). */
+	jitter_seconds?: number | null;
 }
 
 const BODY_SNIPPET = 2000;
@@ -125,7 +129,7 @@ function safeHost(rawUrl: string): string | undefined {
 	}
 }
 
-async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
+async function fireJob(env: Env, job: DueJob, now: Date, nominal: Date = now): Promise<void> {
 	const method = normalizeStoredHttpMethod(job.method);
 	const startedAt = now.toISOString();
 	await withSpan(
@@ -231,7 +235,7 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 							finishedAt
 						)
 						.run();
-					const next = nextRun(job.cron_expr, job.timezone, now);
+					const next = nextRun(job.cron_expr, job.timezone, nominal);
 					await env.DB.prepare(
 						'UPDATE jobs SET last_run_at = ?, last_status = ?, last_status_code = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
 					)
@@ -267,35 +271,59 @@ async function fireJob(env: Env, job: DueJob, now: Date): Promise<void> {
 	);
 }
 
+const sleep = (ms: number): Promise<void> =>
+	new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+
 async function runDue(env: Env): Promise<void> {
-	const now = new Date();
-	now.setUTCSeconds(0, 0);
+	const actualNow = new Date();
+	const tickMs = Math.floor(actualNow.getTime() / 60_000) * 60_000;
+	const tick = new Date(tickMs);
 	const res = await env.DB.prepare(
-		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix, method, body, expected_status FROM jobs
+		`SELECT id, name, url, cron_expr, timezone, headers, timeout_ms, expect_body_prefix, method, body, expected_status, jitter_seconds FROM jobs
 		 WHERE enabled = 1 AND target = 'http' AND url IS NOT NULL AND cron_expr IS NOT NULL`
 	).all<DueJob>();
+	const due: Array<{ job: DueJob; nominal: Date; delayMs: number }> = [];
 	for (const job of res.results) {
-		if (cronMatches(job.cron_expr, now, job.timezone || 'UTC')) {
+		const occurrence = findJitteredOccurrence({
+			jobId: job.id,
+			cronExpr: job.cron_expr,
+			timezone: job.timezone || 'UTC',
+			jitterSeconds: normalizeStoredJitterSeconds(job.jitter_seconds),
+			tickMs
+		});
+		if (occurrence) {
+			due.push({
+				job,
+				nominal: new Date(occurrence.nominalMs),
+				delayMs: Math.max(0, occurrence.fireMs - actualNow.getTime())
+			});
+		}
+	}
+	await Promise.all(
+		due.map(async ({ job, nominal, delayMs }) => {
 			try {
+				if (delayMs > 0) await sleep(delayMs);
 				// Dedupe: skip only if this same wall-clock minute already fired
 				// (DST fall-back repeats a wall minute exactly 60 min later).
 				// Frequent schedules (e.g. every minute) are unaffected.
 				const recent = await env.DB.prepare(
 					"SELECT started_at FROM runs WHERE job_id = ? AND started_at > datetime(?, '-2 hours') ORDER BY started_at DESC LIMIT 5"
 				)
-					.bind(job.id, now.toISOString())
+					.bind(job.id, tick.toISOString())
 					.all<{ started_at: string }>();
 				const alreadyFiredThisWallMinute = recent.results.some((r) =>
-					sameWallMinute(new Date(r.started_at), now, job.timezone || 'UTC')
+					sameWallMinute(new Date(r.started_at), tick, job.timezone || 'UTC')
 				);
-				if (alreadyFiredThisWallMinute) continue;
-				await fireJob(env, job, now);
+				if (alreadyFiredThisWallMinute) return;
+				await fireJob(env, job, delayMs > 0 ? new Date() : actualNow, nominal);
 			} catch (err) {
 				// One job's failure must never skip the rest of this minute.
 				console.error(`quartu-cron: job ${job.name} (${job.id}) failed:`, err);
 			}
-		}
-	}
+		})
+	);
 }
 
 export default {

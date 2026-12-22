@@ -62,6 +62,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		url: null,
 		cwd: null,
 		nativeSchedule: job.nativeSchedule ?? null,
+		jitterSeconds: job.jitterSeconds ?? 0,
 		nextRunAt: job.nextRunAt ?? null,
 		lastStatus: job.lastStatus ?? null,
 		tags: []

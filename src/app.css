@@ -888,11 +888,15 @@ textarea.text::placeholder {
 }
 
 .field--tz {
-	grid-column: span 5;
+	grid-column: span 4;
 }
 
 .field--timeout {
-	grid-column: span 3;
+	grid-column: span 2;
+}
+
+.field--jitter {
+	grid-column: span 2;
 }
 
 .field--method {

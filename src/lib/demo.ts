@@ -52,6 +52,7 @@ export const demoJobs: Job[] = [
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -83,6 +84,7 @@ export const demoJobs: Job[] = [
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -114,6 +116,7 @@ export const demoJobs: Job[] = [
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -145,6 +148,7 @@ export const demoJobs: Job[] = [
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: created,
 		updatedAt: created
 	},
@@ -176,6 +180,7 @@ export const demoJobs: Job[] = [
 		body: null,
 		bodySet: false,
 		expectedStatus: null,
+		jitterSeconds: 0,
 		createdAt: created,
 		updatedAt: created
 	}

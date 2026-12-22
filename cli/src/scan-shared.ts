@@ -26,6 +26,8 @@ export interface ScannedJob {
 	lastRunAt: string | null;
 	lastResult: string | null;
 	status: string;
+	/** Optional local jitter (seconds) supplied by project config sync. */
+	jitterSeconds?: number;
 }
 
 /**
