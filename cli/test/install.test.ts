@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
 	buildCreateArgs,
 	buildDeleteArgs,
+	buildHiddenTaskCommand,
 	buildRunCommand,
 	cronToSchtasks,
+	hiddenRunnerDir,
+	hiddenRunnerScriptPath,
 	isQuartuTaskName,
 	quoteWindowsArg,
+	renderHiddenRunnerScript,
 	resolveInstallJob,
 	sanitizeTaskSegment,
 	schtasksTaskName,
@@ -125,6 +129,33 @@ describe('run command quoting', () => {
 
 	it('encodes embedded quotes so they cannot break the token', () => {
 		expect(quoteWindowsArg('a"b')).toBe('"a%22b"');
+	});
+});
+
+describe('hidden background runner', () => {
+	it('puts the per-job launcher under the Quartu tasks directory', () => {
+		expect(hiddenRunnerDir('C:\\Users\\me\\.quartu')).toBe('C:\\Users\\me\\.quartu\\tasks');
+		expect(hiddenRunnerScriptPath('hello', 'C:\\Users\\me\\.quartu')).toBe(
+			'C:\\Users\\me\\.quartu\\tasks\\hello.vbs'
+		);
+		expect(hiddenRunnerScriptPath('../evil', 'C:\\cfg')).toBe('C:\\cfg\\tasks\\evil.vbs');
+	});
+
+	it('runs the launcher through wscript.exe (GUI subsystem, no console window)', () => {
+		expect(buildHiddenTaskCommand('C:\\Users\\me\\.quartu\\tasks\\hello.vbs')).toBe(
+			'wscript.exe //B //Nologo "C:\\Users\\me\\.quartu\\tasks\\hello.vbs"'
+		);
+	});
+
+	it('renders a hidden, waiting VBS launcher that propagates the exit code', () => {
+		const script = renderHiddenRunnerScript(
+			'"C:\\Program Files\\nodejs\\node.exe" "cli.js" -c "cfg" run "hello" --trigger scheduled'
+		);
+		expect(script).toContain('shell.Run("');
+		expect(script).toContain(', 0, True');
+		expect(script).toContain('WScript.Quit code');
+		// Embedded quotes in the command are doubled for VBScript string literals.
+		expect(script).toContain('""C:\\Program Files\\nodejs\\node.exe""');
 	});
 });
 

@@ -93,6 +93,7 @@ export async function runDoctor(
 		if (platform === 'win32') {
 			try {
 				await execFileAsync('schtasks', ['/query', '/fo', 'CSV'], {
+					windowsHide: true,
 					encoding: 'utf8',
 					timeout: 15_000,
 					maxBuffer: 4 * 1024 * 1024

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { demoRuns } from './demo.ts';
-import { sortRunsNewestFirst } from './run-order.ts';
+import { nextRunAtAfterLast, sortRunsNewestFirst } from './run-order.ts';
 import { computeRunSeries } from './run-series.ts';
 import { computeRunStats } from './run-stats.ts';
 
@@ -65,6 +65,27 @@ describe('sortRunsNewestFirst', () => {
 			computeRunSeries(sorted, { days: 30, now }),
 			computeRunSeries(unsorted, { days: 30, now })
 		);
+	});
+});
+
+describe('nextRunAtAfterLast', () => {
+	const lastRun = '2026-12-22T01:55:00.000Z';
+	const earlier = '2026-12-22T01:25:00.000Z';
+	const later = '2026-12-22T02:25:00.000Z';
+
+	it('keeps a next run strictly after the last run', () => {
+		assert.equal(nextRunAtAfterLast(later, lastRun), later);
+	});
+
+	it('drops a stale next run that is before or equal to the last run', () => {
+		assert.equal(nextRunAtAfterLast(earlier, lastRun), null);
+		assert.equal(nextRunAtAfterLast(lastRun, lastRun), null);
+	});
+
+	it('passes through missing/unparseable values unchanged', () => {
+		assert.equal(nextRunAtAfterLast(null, lastRun), null);
+		assert.equal(nextRunAtAfterLast(later, null), later);
+		assert.equal(nextRunAtAfterLast(earlier, 'not-a-date'), earlier);
 	});
 });
 

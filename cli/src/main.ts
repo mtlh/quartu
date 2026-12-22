@@ -332,13 +332,16 @@ async function performInstall(
 	}
 	const {
 		buildCreateArgs,
+		buildHiddenTaskCommand,
 		buildRunCommand,
 		createScheduledTask,
 		cronToSchtasks,
 		formatSchtasksCommand,
+		hiddenRunnerScriptPath,
 		sanitizeTaskSegment,
 		unsupportedCronMessage,
-		verifyScheduledTask
+		verifyScheduledTask,
+		writeHiddenRunnerScript
 	} = await import('./install.js');
 	const schedule = cronToSchtasks(cronExpr);
 	if (!schedule) throw new ConfigError(unsupportedCronMessage(cronExpr));
@@ -353,13 +356,17 @@ async function performInstall(
 		warn(opts, `Warning: task name segment "${segmentSource}" sanitized to "${segment}".`);
 	}
 	const taskName = `\\Quartu\\${segment}`;
-	const tr = buildRunCommand({
+	const runnerCommand = buildRunCommand({
 		nodePath: process.execPath,
 		cliEntry: resolveCliEntry(),
 		configPath,
 		id: job.id,
 		trigger: 'scheduled'
 	});
+	// Hide the console window: Task Scheduler launches the GUI-subsystem
+	// wscript.exe running a per-job VBS launcher instead of node.exe directly.
+	const runnerScript = hiddenRunnerScriptPath(segment);
+	const tr = buildHiddenTaskCommand(runnerScript);
 	const args = buildCreateArgs({ taskName, tr, schedule });
 	const command = formatSchtasksCommand(args);
 	if (dryRun)
@@ -374,6 +381,7 @@ async function performInstall(
 			backend: 'schtasks'
 		};
 	info(opts, `Installing ${taskName}…`);
+	writeHiddenRunnerScript(runnerScript, runnerCommand);
 	await createScheduledTask(args);
 	const verified = await verifyScheduledTask(taskName);
 	if (!verified)

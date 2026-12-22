@@ -86,7 +86,10 @@ export async function killProcessTree(
 	const pid = child.pid;
 	if (platform === 'win32' && pid !== undefined) {
 		try {
-			await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 10_000 });
+			await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+				timeout: 10_000,
+				windowsHide: true
+			});
 			return;
 		} catch {
 			// fall through to plain kill
@@ -220,7 +223,9 @@ export async function executeRun(
 			shell: spec.shell,
 			detached: spec.detached,
 			cwd,
-			env
+			env,
+			// Never pop a console window when running from a hidden/background task.
+			windowsHide: true
 		});
 
 		const timer = setTimeout(() => {

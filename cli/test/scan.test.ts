@@ -10,6 +10,7 @@ import {
 const EVERY_DAY = 'Every 1 day(s)';
 const AT_LOGON = 'At logon time';
 const QUARTU_HELLO = '\\Quartu\\hello';
+const SCHEDULING_UNAVAILABLE = 'Scheduling data is not available in this format.';
 
 describe('parseCsv', () => {
 	it('handles quoted commas and escaped quotes', () => {
@@ -43,6 +44,7 @@ function csvWith(rows: Array<Record<string, string>>): string {
 		'Scheduled Task State',
 		'Task To Run',
 		'Last Result',
+		'Last Run Time',
 		'Schedule',
 		'Schedule Type',
 		'Start Time',
@@ -67,7 +69,7 @@ describe('parseSchtasksCsv -> jobs', () => {
 					'Scheduled Task State': 'Enabled',
 					'Task To Run': '"C:\\backup.exe"',
 					'Last Result': '0',
-					Schedule: 'Scheduling data is not available in this format.',
+					Schedule: SCHEDULING_UNAVAILABLE,
 					'Schedule Type': 'Daily ',
 					'Start Time': '03:00:00',
 					Days: EVERY_DAY
@@ -150,6 +152,44 @@ describe('parseSchtasksCsv -> jobs', () => {
 		expect(jobs[0]?.nativeSchedule).toContain('Weekly');
 		// Earliest next run wins.
 		expect(jobs[0]?.nextRunAt).toContain('2026-12-16');
+	});
+
+	it('drops a stale next run that is before or equal to the last run', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Quartu\\One Shot',
+					'Next Run Time': '22/12/2026 01:25:00',
+					'Last Run Time': '22/12/2026 01:55:00',
+					Status: 'Ready',
+					'Scheduled Task State': 'Enabled',
+					'Task To Run': 'x.exe',
+					Schedule: SCHEDULING_UNAVAILABLE,
+					'Schedule Type': 'One Time Only, Minute ',
+					'Start Time': '00:55:00'
+				}
+			])
+		);
+		expect(jobs[0]?.nextRunAt).toBeNull();
+	});
+
+	it('keeps a next run that is strictly after the last run', () => {
+		const jobs = parseSchtasksCsv(
+			csvWith([
+				{
+					TaskName: '\\Quartu\\Repeating',
+					'Next Run Time': '22/12/2026 02:25:00',
+					'Last Run Time': '22/12/2026 01:55:00',
+					Status: 'Ready',
+					'Scheduled Task State': 'Enabled',
+					'Task To Run': 'x.exe',
+					Schedule: SCHEDULING_UNAVAILABLE,
+					'Schedule Type': 'One Time Only, Minute ',
+					'Start Time': '00:55:00'
+				}
+			])
+		);
+		expect(jobs[0]?.nextRunAt).not.toBeNull();
 	});
 
 	it('preserves native schedule and null cron for non-cron triggers', () => {

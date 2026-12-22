@@ -133,7 +133,12 @@ every untagged line verbatim.
 Anything else — ranges, steps in hour/dom/dow, a restricted month field, dom **and** dow both
 restricted, or L/W/# specials — is refused with exit 2. Create such a task natively if needed,
 then run `quartu sync` to import it. `--dry-run` prints the exact `schtasks` command (or, on
-Linux/macOS, the exact crontab line) without running it. `--name <label>` overrides the entry
+Linux/macOS, the exact crontab line) without running it. Windows tasks run hidden: `install`
+writes a per-job VBS launcher under `%USERPROFILE%\.quartu\tasks\` (UTF-16LE) and points the task
+at `wscript.exe //B //Nologo "<launcher>"`; the launcher runs `quartu run` with window style 0,
+waits for completion and propagates the exit code. `quartu run` also spawns job commands and
+`schtasks`/`taskkill` helpers with `windowsHide`, so no console window pops up on the desktop.
+Re-run `install` for existing tasks to switch them to the hidden launcher. `--name <label>` overrides the entry
 segment (`\Quartu\<label>` / `# quartu:<label>`; default: the job id, sanitized, with a warning
 on stderr if sanitization changed it); uninstall by that segment.
 

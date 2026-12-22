@@ -28,6 +28,23 @@ export interface ScannedJob {
 	status: string;
 }
 
+/**
+ * A native scheduler's "Next Run Time" can lag behind its own "Last Run Time"
+ * (e.g. a one-shot/repeating trigger that fired late or a manual run after the
+ * snapshot). A next run before/equal to the last run is stale — drop it.
+ */
+export function nextRunAfterLast(
+	nextRunAt: string | null,
+	lastRunAt: string | null
+): string | null {
+	if (!nextRunAt) return null;
+	if (!lastRunAt) return nextRunAt;
+	const next = Date.parse(nextRunAt);
+	const last = Date.parse(lastRunAt);
+	if (Number.isNaN(next) || Number.isNaN(last)) return nextRunAt;
+	return next > last ? nextRunAt : null;
+}
+
 export function localTimeZone(): string {
 	try {
 		return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -69,13 +86,15 @@ export function mergeScannedJobs(jobs: ScannedJob[]): ScannedJob[] {
 			.map((j) => j.lastRunAt)
 			.filter((v): v is string => v !== null)
 			.sort();
+		const lastRunAt = lastRuns[lastRuns.length - 1] ?? null;
+		const nextRunAt = nextRuns.find((v) => nextRunAfterLast(v, lastRunAt) !== null) ?? null;
 		merged.push({
 			...base,
 			cronExpr: sameCron ? first.cronExpr : null,
 			nativeSchedule: [...new Set(group.map((j) => j.nativeSchedule))].join(' | '),
 			scheduleType: [...new Set(group.map((j) => j.scheduleType))].join(' | '),
-			nextRunAt: nextRuns[0] ?? null,
-			lastRunAt: lastRuns[lastRuns.length - 1] ?? null
+			nextRunAt,
+			lastRunAt
 		});
 	}
 	return merged;

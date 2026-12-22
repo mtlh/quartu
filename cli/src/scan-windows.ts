@@ -4,7 +4,12 @@ import { commandFingerprint, type SyncJobInput } from './client.js';
 
 const execFileAsync = promisify(execFile);
 
-import { localTimeZone, mergeScannedJobs, type ScannedJob } from './scan-shared.js';
+import {
+	localTimeZone,
+	mergeScannedJobs,
+	nextRunAfterLast,
+	type ScannedJob
+} from './scan-shared.js';
 
 // Re-exported for existing importers; definitions live in scan-shared.ts so
 // the POSIX crontab parser can use them without the schtasks graph.
@@ -260,6 +265,8 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 		});
 		const name = nativeId.split(/[\\/]/).filter(Boolean).pop() ?? nativeId;
 		const lastResult = get(row, 'Last Result');
+		const lastRunAt = parseSchtasksDate(get(row, 'Last Run Time'));
+		const nextRunAt = nextRunAfterLast(parseSchtasksDate(get(row, 'Next Run Time')), lastRunAt);
 		jobs.push({
 			nativeId,
 			name,
@@ -269,11 +276,11 @@ export function parseSchtasksCsv(csv: string): ScannedJob[] {
 			enabled,
 			source: 'imported',
 			target: 'local',
-			nextRunAt: parseSchtasksDate(get(row, 'Next Run Time')),
+			nextRunAt,
 			lastStatus: lastStatusFrom(lastResult, status),
 			nativeSchedule,
 			scheduleType,
-			lastRunAt: parseSchtasksDate(get(row, 'Last Run Time')),
+			lastRunAt,
 			lastResult: lastResult || null,
 			status
 		});
@@ -288,7 +295,8 @@ export async function scanWindowsTasks(): Promise<ScannedJob[]> {
 	const { stdout } = await execFileAsync('schtasks', ['/query', '/fo', 'CSV', '/v'], {
 		encoding: 'utf8',
 		maxBuffer: 32 * 1024 * 1024,
-		timeout: 60_000
+		timeout: 60_000,
+		windowsHide: true
 	});
 	return parseSchtasksCsv(stdout);
 }
